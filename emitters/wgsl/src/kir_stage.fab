@@ -404,29 +404,14 @@ fn emit_stage_store_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.Nod
     kir_mem.emit_buffer_store(mut w, ctx.plan, ctx.report, ctx.decoded, stmt, rhs_val)
 }
 
-fn validate_block_node(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed block_id, string label) → void ⇥ kir_locals.CodegenError {
-    check_node_bounds(w, decoded, report, block_id, label)
-    let body.Node blk ← decoded.nodes[block_id]
-
-    if blk.kind ≢ "Block" then throw codegen_stmt_error("malformed-stmt", "program `§`, stage `§`: expected `Block` at § node `§`, got `§`"(w.entry.program_name, w.entry.logical_name, label, block_id, blk.kind))
-}
-
-fn restore_writer_frame(mut kir_locals.BodyWriter w, signed saved_indent, signed saved_scopes) → void {
-    for ∞ while w.scopes.length() ≻ saved_scopes {
-        kir_locals.pop_scope(mut w)
-    }
-
-    w.indent ← saved_indent
-}
-
 fn emit_stage_if_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.Node stmt) → void ⇥ kir_locals.CodegenError {
     if stmt.children.length() ≢ 3 then throw codegen_stmt_error("malformed-stmt", "program `§`, stage `§`: `If` statement requires 3 children (cond, then, else), got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
 
     let signed cond_id ← stmt.children[0]
     let signed then_id ← stmt.children[1]
     let signed else_id ← stmt.children[2]
-    validate_block_node(w, ctx.decoded, ctx.report, then_id, "then block")
-    validate_block_node(w, ctx.decoded, ctx.report, else_id, "else block")
+    kir_control.validate_block_node(w, ctx.decoded, ctx.report, then_id, "then block")
+    kir_control.validate_block_node(w, ctx.decoded, ctx.report, else_id, "else block")
     let kir_locals.TypedExpr cond ← emit_stage_expr(ctx, w, cond_id)
 
     if cond.wgsl_ty ≢ "bool" then throw codegen_type_error("type-mismatch", "program `§`, stage `§`: `If` condition must have WGSL type `bool`, got `§`"(w.entry.program_name, w.entry.logical_name, cond.wgsl_ty))
@@ -446,7 +431,7 @@ fn emit_stage_if_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.Node s
         kir_control.emit_if_close(mut w)
     }
     catch err {
-        restore_writer_frame(mut w, saved_indent, saved_scopes)
+        kir_control.restore_writer_frame(mut w, saved_indent, saved_scopes)
         throw err
     }
 }
@@ -470,7 +455,7 @@ fn emit_stage_stmt(StageContext ctx, mut kir_locals.BodyWriter w, signed stmt_id
 }
 
 fn emit_stage_block(StageContext ctx, mut kir_locals.BodyWriter w, signed block_id) → void ⇥ kir_locals.CodegenError {
-    validate_block_node(w, ctx.decoded, ctx.report, block_id, "block")
+    kir_control.validate_block_node(w, ctx.decoded, ctx.report, block_id, "block")
 
     for from ctx.decoded.nodes[block_id].children let stmt_id {
         emit_stage_stmt(ctx, mut w, stmt_id)
@@ -1067,4 +1052,307 @@ test "emits valid WGSL when sibling If/Else branches reuse the same var_id acros
     }
 
     assert rejected
+}
+
+fn sexp_const_i32(string val) → string {
+    return «(object ("Const" (object ("Int" (object ("ty" (string "I32")) ("value" (string "§")))))))»(val)
+}
+
+fn sexp_const_bool(string val) → string {
+    return «(object ("Const" (object ("Bool" (bool §)))))»(val)
+}
+
+fn sexp_compare(string op, string lhs, string rhs) → string {
+    return «(object ("Compare" (array (string "§") § §)))»(op, lhs, rhs)
+}
+
+fn sexp_select(string cond, string then_expr, string else_expr) → string {
+    return «(object ("Select" (object ("cond" §) ("otherwise" §) ("then" §))))»(cond, else_expr, then_expr)
+}
+
+fn sexp_fma(string a, string b, string c) → string {
+    return «(object ("Fma" (array § § §)))»(a, b, c)
+}
+
+fn sexp_convert(string to_ty, string inner) → string {
+    return «(object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "§")) ("value" §))))»(to_ty, inner)
+}
+
+fn sexp_load(string param, string idx_expr) → string {
+    return «(object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" §) ("param" (string "§")))))) ("width" (string "W1")))))»(idx_expr, param)
+}
+
+fn sexp_if(string cond, string then_arr, string else_arr) → string {
+    return «(object ("If" (object ("cond" §) ("else_block" §) ("then_block" §))))»(cond, else_arr, then_arr)
+}
+
+fn wrap_synthetic_kir_tier(string prog_name, string stage_name, string tier, string determinism, list<signed> grid, list<signed> wg, string params_arr, string body_arr) → string {
+    let string launch_sexp ← «(object ("grid" (array (object ("Literal" (number §))) (object ("Literal" (number §))) (object ("Literal" (number §))))) ("workgroup" (array (object ("Literal" (number §))) (object ("Literal" (number §))) (object ("Literal" (number §))))))»(grid[0], grid[1], grid[2], wg[0], wg[1], wg[2])
+    let string tgt_json ← «"{\"schema\":1,\"id\":\"wgsl\",\"kind\":\"wgsl\",\"subgroup_width\":1,\"max_workgroup\":256,\"max_grid\":[65535,65535,65535],\"shared_bytes\":16384,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"natural\",\"uniform_control_required\":true,\"fragments\":[],\"routines\":[],\"math_library\":\"wgsl-builtins\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[\"shared-memory\",\"workgroup-barrier\",\"subgroup-fold\",\"atomic-workgroup\",\"atomic-device\",\"dot\",\"packed\"]}"»
+    return «+++ toml
+
++++ sexp kir
+(kir-programs
+(kir (object ("program" (object ("determinism" (string "§")) ("extent_map" (object ("entries" (array)))) ("name" (string "§")) ("scratch" (array)) ("selection" (null)) ("stages" (array (object ("launch" §) ("span" (object ("First" (object ("reason" (string "Unstated")))))) ("work" (object ("Kernel" (object ("assumptions" (array)) ("body" §) ("domain" (string "Lane")) ("name" (string "§")) ("params" §) ("private" (array)) ("shared" (array)) ("signature" §)))))))) ("target" (string "wgsl")) ("tier" (string "§")))) ("schema" (number 1)) ("target" (string §))))
+)
+»(determinism, prog_name, launch_sexp, body_arr, stage_name, params_arr, params_arr, tier, tgt_json)
+}
+
+fn resolve_library_home() → string {
+    if fs.exists("native") then return "native"
+
+    let string up2 ← path.join(["..", "..", "native"])
+
+    if fs.exists(up2) then return up2
+
+    return "native"
+}
+
+fn emit_faber_source_to_kir_bytes(string fab_src) → list<b8> {
+    let string td ← fs.create_temp_dir("", "wgsl_kir_stage_") ⊥ ""
+    assert td ≢ ""
+    let string fab_path ← path.join([td, "kernel.fab"])
+
+    do {
+        fs.write_file(fab_path, fab_src)
+    }
+    catch err {
+        let _ ? ← err
+        fs.remove_tree(td) ⊥ pass
+        panic "failed to write temp Faber kernel source"
+    }
+
+    let string lib_home ← resolve_library_home()
+    let value res ← process.capture(["faber", "emit", "--library-home", lib_home, "-t", "kir", "--kir-target", "wgsl", fab_path]) ⊥ null
+    fs.remove_tree(td) ⊥ pass
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stdout_text ↤ (value.get(res, "stdout")) ⊥ ""
+    assert status ≡ 0
+    let list<b8> raw ↤ stdout_text
+    return raw
+}
+
+fn decode_unchecked_doc(string doc) → DecodedStageInput {
+    let [klim, ?] ← default_limits()
+    let list<b8> raw ↤ doc
+    let list<kir.Envelope> envs ← kir.decode(raw, klim) ⊥ []
+    assert envs.length() ≡ 1
+    let kir.Envelope env ← envs[0]
+    let target.Target tgt ← kir.decode_target(json_codec.stringify(env.descriptor), klim.target_bytes, klim.target_depth) ⊥ target.Target { schema ← 0, id ← "", kind ← "", subgroup_width ← 0, max_workgroup ← 0, max_grid ← [], shared_bytes ← 0, shared_banks ← null, shared_pad ← 0, vector_width_bytes ← 0, vector_align ← "", uniform_control_required ← false, fragments ← [], routines ← [], math_library ← "", fill ← target.FillRules { grid_partial_cap ← 0, gemv_rows_per_workgroup ← 0 }, max_private_bytes ← null, features ← [] }
+    let program.Program prog ← program.decode_program(env.tree, env.program, tgt.id) ⊥ program.Program { tree ← env.tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }
+    let kir_admit.AdmittedStage admitted ← kir_admit.admit_program(prog, tgt) ⊥ kir_admit.AdmittedStage { program_name ← "", stage_name ← "", tier ← "", determinism ← "", launch ← kir_admit.AdmittedLaunch { grid_x ← 0, grid_y ← 0, grid_z ← 0, workgroup_x ← 0, workgroup_y ← 0, workgroup_z ← 0, workgroup_threads ← 0 } }
+    return DecodedStageInput { program ← prog, admitted ← admitted }
+}
+
+# Migrated from kir_locals.fab
+test "emits scoped locals, reassignments, constants, builtins, and refuses scalar stmt errors via emit_admitted_stage" {
+    let string body_arr ← «(array § § § § § § § § § § § § § § § (string "Return"))»(sexp_var_decl(0, "I32"), sexp_var_decl(1, "F32"), sexp_var_decl(2, "U32"), sexp_let(3, sexp_const_bool("true")), sexp_assign(0, sexp_const_i32("-2147483648")), sexp_assign(0, sexp_const_i32("2147483647")), sexp_assign(1, sexp_const_f32("9223372036854775808")), sexp_assign(1, sexp_const_f32("4591870180066957722")), sexp_assign(1, sexp_const_f32("3936146074321813504")), sexp_assign(2, sexp_const_u32("4294967295")), sexp_assign(2, «(object ("GroupId" (string "X")))»), sexp_let(4, «(object ("ThreadId" (string "Y")))»), sexp_let(5, «(object ("GroupSize" (string "Z")))»), sexp_let(6, sexp_var_ref(3)), sexp_let(7, sexp_var_ref(0)))
+    let StageOutput out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_locals", "k_locals", "Bounded", [1, 1, 1], [16, 4, 2], "(array)", body_arr)))
+    assert out.wgsl.starts_with("@compute @workgroup_size(16, 4, 2)\nfn k_locals(")
+    assert out.wgsl.contains("var v_0: i32;\n")
+    assert out.wgsl.contains("var v_1: f32;\n")
+    assert out.wgsl.contains("var v_2: u32;\n")
+    assert out.wgsl.contains("let v_3: bool = true;\n")
+    assert out.wgsl.contains("v_0 = (-2147483647i - 1i);\n")
+    assert out.wgsl.contains("v_0 = 2147483647i;\n")
+    assert out.wgsl.contains("v_1 = bitcast<f32>(0x80000000u);\n")
+    assert out.wgsl.contains("v_1 = bitcast<f32>(0x3dcccccdu);\n")
+    assert out.wgsl.contains("v_1 = bitcast<f32>(0x00000001u);\n")
+    assert out.wgsl.contains("v_2 = 4294967295u;\n")
+    assert out.wgsl.contains("v_2 = wg_id.x;\n")
+    assert out.wgsl.contains("let v_4: u32 = lid.y;\n")
+    assert out.wgsl.contains("let v_5: u32 = 2u;\n")
+    assert out.wgsl.contains("let v_6: bool = v_3;\n")
+    assert out.wgsl.contains("let v_7: i32 = v_0;\n")
+    assert out.wgsl.contains("    return;\n")
+    validate_with_naga_if_present(out.wgsl)
+
+    # Undefined local, immutable assign, type mismatch on assign, unproved wide Var
+    let StageError undef_err ← emit_err(decode_unchecked_doc(wrap_synthetic_kir("p_undef", "k_undef", "Bounded", [1, 1, 1], [64, 1, 1], "(array)", «(array § (string "Return"))»(sexp_let(0, sexp_var_ref(99))))))
+    assert undef_err.issue ≡ "wgsl_kir_wide_refused"
+    assert undef_err.shape ≡ "unproved-range"
+    assert undef_err.message.contains("undeclared variable 99")
+
+    let StageError imm_err ← emit_err(decode_unchecked_doc(wrap_synthetic_kir("p_imm", "k_imm", "Bounded", [1, 1, 1], [64, 1, 1], "(array)", «(array § § (string "Return"))»(sexp_let(0, sexp_const_i32("1")), sexp_assign(0, sexp_const_i32("2"))))))
+    assert imm_err.issue ≡ "wgsl_kir_stmt_refused"
+    assert imm_err.shape ≡ "immutable-assign"
+
+    let StageError mis_err ← emit_err(decode_unchecked_doc(wrap_synthetic_kir("p_mis", "k_mis", "Bounded", [1, 1, 1], [64, 1, 1], "(array)", «(array § § (string "Return"))»(sexp_var_decl(0, "F32"), sexp_assign(0, sexp_const_i32("1"))))))
+    assert mis_err.issue ≡ "wgsl_kir_type_refused"
+    assert mis_err.shape ≡ "type-mismatch"
+
+    for from ["I64", "U64"] let wide_ty {
+        let StageError wv_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_wv", "k_wv", "Bounded", [1, 1, 1], [64, 1, 1], "(array)", «(array § (string "Return"))»(sexp_var_decl(0, wide_ty)))))
+        assert wv_err.issue ≡ "wgsl_kir_wide_refused"
+    }
+}
+
+# Migrated from kir_expr.fab
+test "emits pure arithmetic, comparisons, conversions, nested select, and neg parenthesization via emit_admitted_stage" {
+    let string v5 ← sexp_arith("Div", sexp_arith("Mul", sexp_arith("Sub", sexp_var_ref(3), sexp_var_ref(4)), sexp_const_f32("4611686018427387904")), sexp_const_f32("4616189618054758400"))
+    let string v6 ← sexp_arith("And", «(object ("Unary" (array (string "Not") §)))»(sexp_compare("Lt", sexp_var_ref(5), sexp_const_f32("4621819117588971520"))), sexp_compare("Ge", sexp_var_ref(5), sexp_const_f32("0")))
+    let string inner_sel ← sexp_select(sexp_compare("Gt", sexp_var_ref(5), sexp_const_f32("4626322717216342016")), sexp_neg(sexp_var_ref(5)), sexp_const_f32("4621819117588971520"))
+    let string outer_sel ← sexp_select(sexp_arith("Or", sexp_var_ref(6), sexp_compare("Lt", sexp_var_ref(5), sexp_const_f32("4621819117588971520"))), sexp_const_f32("4626322717216342016"), inner_sel)
+    let string expr_body ← «(array § § § § § § § § (string "Return"))»(sexp_var_decl(0, "F32"), sexp_let(1, sexp_const_i32("-5")), sexp_let(2, «(object ("ThreadId" (string "X")))»), sexp_let(3, sexp_convert("F32", sexp_var_ref(1))), sexp_let(4, sexp_convert("F32", sexp_var_ref(2))), sexp_let(5, v5), sexp_let(6, v6), sexp_assign(0, outer_sel))
+    let StageOutput out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_expr", "k_expr", "Bounded", [1, 1, 1], [64, 1, 1], "(array)", expr_body)))
+    assert out.wgsl.contains("let v_3: f32 = f32(v_1);\n")
+    assert out.wgsl.contains("let v_4: f32 = f32(v_2);\n")
+    assert out.wgsl.contains("let v_5: f32 = (((v_3 - v_4) * bitcast<f32>(0x40000000u)) / bitcast<f32>(0x40800000u));\n")
+    assert out.wgsl.contains("let v_6: bool = ((!(v_5 < bitcast<f32>(0x41200000u))) && (v_5 >= bitcast<f32>(0x00000000u)));\n")
+    assert out.wgsl.contains("v_0 = select(select(bitcast<f32>(0x41200000u), (-v_5), (v_5 > bitcast<f32>(0x41a00000u))), bitcast<f32>(0x41a00000u), (v_6 || (v_5 < bitcast<f32>(0x41200000u))));\n")
+    validate_with_naga_if_present(out.wgsl)
+
+    let string neg_body ← «(array § § § § (string "Return"))»(sexp_var_decl(0, "I32"), sexp_let(1, sexp_neg(sexp_const_i32("-5"))), sexp_let(2, sexp_neg(sexp_const_i32("5"))), sexp_assign(0, sexp_neg(sexp_neg(sexp_var_ref(0)))))
+    let StageOutput neg_out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_neg", "k_neg", "Bounded", [1, 1, 1], [64, 1, 1], "(array)", neg_body)))
+    assert neg_out.wgsl.contains("let v_1: i32 = (-(-5i));\n")
+    assert neg_out.wgsl.contains("let v_2: i32 = (-5i);\n")
+    assert neg_out.wgsl.contains("v_0 = (-(-v_0));\n")
+    assert ¬ neg_out.wgsl.contains("--")
+    validate_with_naga_if_present(neg_out.wgsl)
+}
+
+# Migrated from kir_math.fab
+test "emits guarded sqrt/log/fma across tiers and refuses speculative math or Deterministic math via emit_admitted_stage" {
+    let string mag2 ← sexp_arith("Add", sexp_arith("Mul", sexp_var_ref(0), sexp_var_ref(0)), sexp_arith("Mul", sexp_var_ref(1), sexp_var_ref(1)))
+    let string floored ← sexp_select(sexp_compare("Gt", sexp_var_ref(0), sexp_var_ref(4)), sexp_var_ref(0), sexp_var_ref(4))
+    let string math_body ← «(array § § § § § § § § § § § § § (string "Return"))»(sexp_let(0, sexp_const_f32("4611686018427387904")), sexp_let(1, sexp_const_f32("4613937818241073152")), sexp_let(2, sexp_const_f32("4617315517961601024")), sexp_let(3, sexp_const_f32("0")), sexp_let(4, sexp_const_f32("4517329193108106637")), sexp_let(5, mag2), sexp_let(6, sexp_math("Sqrt", sexp_var_ref(5))), sexp_let(7, sexp_select(sexp_compare("Gt", sexp_var_ref(5), sexp_var_ref(3)), sexp_var_ref(6), sexp_var_ref(3))), sexp_let(8, floored), sexp_let(9, sexp_math("Log", sexp_var_ref(8))), sexp_let(10, sexp_math("Log", floored)), sexp_var_decl(11, "F32"), sexp_assign(11, sexp_fma(sexp_var_ref(0), sexp_var_ref(1), sexp_var_ref(2))))
+
+    for from ["Default", "Relaxed", "Unsafe"] let tier {
+        let StageOutput out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir_tier("p_full_math", "k_full_math", tier, "Bounded", [1, 1, 1], [64, 1, 1], "(array)", math_body)))
+        assert out.wgsl.contains("let v_6: f32 = sqrt(v_5);\n")
+        assert out.wgsl.contains("let v_7: f32 = select(v_3, v_6, (v_5 > v_3));\n")
+        assert out.wgsl.contains("let v_8: f32 = select(v_4, v_0, (v_0 > v_4));\n")
+        assert out.wgsl.contains("let v_9: f32 = log(v_8);\n")
+        assert out.wgsl.contains("let v_10: f32 = log(select(v_4, v_0, (v_0 > v_4)));\n")
+        assert out.wgsl.contains("v_11 = fma(v_0, v_1, v_2);\n")
+        assert ¬ out.wgsl.contains("fma(v_2, v_1, v_0)")
+        assert ¬ out.wgsl.contains("fma(v_0, v_2, v_1)")
+        validate_with_naga_if_present(out.wgsl)
+    }
+
+    let StageError det_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_det_mod", "k_det_mod", "Deterministic", [1, 1, 1], [64, 1, 1], "(array)", math_body)))
+    assert det_err.issue ≡ "wgsl_kir_math_refused"
+    assert det_err.shape ≡ "determinism-contract"
+
+    let string one_f ← sexp_const_f32("4607182418800017408")
+    let string two_f ← sexp_const_f32("4611686018427387904")
+    let string params_arr ← «(array §)»(sexp_buf("b0", "Read", "F32"))
+
+    for from [sexp_math("Log", one_f), sexp_math("Sqrt", one_f), sexp_fma(one_f, two_f, one_f)] let unsafe_expr {
+        let string sel_body ← «(array § (string "Return"))»(sexp_let(0, sexp_select(sexp_const_bool("true"), unsafe_expr, one_f)))
+        let StageError sel_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_sel_math", "k_sel_math", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sel_body)))
+        assert sel_err.issue ≡ "wgsl_kir_select_refused"
+        assert sel_err.shape ≡ "unsafe-eager-select"
+    }
+
+    # Pure arith allowed under Deterministic
+    let StageOutput det_pure ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_det_pure", "k_det_pure", "Deterministic", [1, 1, 1], [64, 1, 1], "(array)", «(array § (string "Return"))»(sexp_let(0, sexp_arith("Add", one_f, two_f))))))
+    assert det_pure.wgsl.contains("let v_0: f32 = ")
+    validate_with_naga_if_present(det_pure.wgsl)
+
+    # Unsupported intrinsic and type mismatch
+    let StageError exp_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_exp", "k_exp", "Bounded", [1, 1, 1], [64, 1, 1], "(array)", «(array § (string "Return"))»(sexp_let(0, sexp_math("Exp", one_f))))))
+    assert exp_err.shape ≡ "unsupported-math-op"
+
+    let StageError tm_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_tm", "k_tm", "Bounded", [1, 1, 1], [64, 1, 1], "(array)", «(array § (string "Return"))»(sexp_let(0, sexp_math("Sqrt", sexp_const_i32("4")))))))
+    assert tm_err.shape ≡ "type-mismatch"
+}
+
+# Migrated from kir_mem.fab
+test "compiles live strided_gather_scatter, scalar Load expressions, and fails closed on trailing Barrier via emit_admitted_stage" {
+    let string src ← «+++ toml
+locale = "en"
+
++++ faber
+@ public
+kernel strided_gather_scatter(tensor<f32, [128]> a, tensor<f32, [64]> b, mut tensor<f32, [128]> out) → void {
+    for from b at [i] thread lane let vb {
+        let f32 g0 ← a[[i * 2]]
+        let f32 g1 ← a[[i * 2 + 1]]
+        out[[i * 2]] ← g0 + vb
+        out[[i * 2 + 1]] ← g1 - vb
+    }
+}
+»
+    let StageOutput gs_out ← emit_ok(decode_and_admit_bytes(emit_faber_source_to_kir_bytes(src)))
+    assert gs_out.wgsl.contains("@group(0) @binding(0) var<storage, read> b0: array<f32>;\n")
+    assert gs_out.wgsl.contains("@group(0) @binding(1) var<storage, read> b1: array<f32>;\n")
+    assert gs_out.wgsl.contains("@group(0) @binding(2) var<storage, read_write> b2: array<f32>;\n")
+    assert gs_out.wgsl.contains("    let v_4: f32 = b1[v_0];\n")
+    assert gs_out.wgsl.contains("    let v_9: f32 = b0[v_8];\n")
+    assert gs_out.wgsl.contains("    let v_16: f32 = b0[v_15];\n")
+    assert gs_out.wgsl.contains("    b2[v_20] = v_22;\n")
+    assert gs_out.wgsl.contains("    b2[v_27] = v_29;\n")
+    assert_no_64bit_tokens(gs_out.wgsl)
+    validate_with_naga_if_present(gs_out.wgsl)
+
+    # Scalar expressions with Loads
+    let string params_arr ← «(array § § §)»(sexp_buf("a", "Read", "F32"), sexp_buf("flags", "Read", "I32"), sexp_buf("out", "ReadWrite", "F32"))
+    let string ld_a ← sexp_load("a", sexp_const_u32("0"))
+    let string ld_f ← sexp_load("flags", sexp_const_u32("0"))
+    let string mem_body ← «(array § § § (string "Return"))»(sexp_let(0, sexp_arith("Add", sexp_neg(ld_a), sexp_convert("F32", ld_f))), sexp_let(1, sexp_select(sexp_compare("Gt", ld_f, sexp_const_i32("0")), sexp_const_f32("4607182418800017408"), sexp_const_f32("4611686018427387904"))), sexp_store_buf("out", sexp_const_u32("0"), sexp_arith("Mul", sexp_var_ref(0), sexp_var_ref(1))))
+    let StageOutput mem_out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_mem_expr", "k_mem_expr", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, mem_body)))
+    assert mem_out.wgsl.contains("let v_0: f32 = ((-a[0u]) + f32(flags[0u]));\n")
+    assert mem_out.wgsl.contains("let v_1: f32 = select(bitcast<f32>(0x40000000u), bitcast<f32>(0x3f800000u), (flags[0u] > 0i));\n")
+    assert mem_out.wgsl.contains("out[0u] = (v_0 * v_1);\n")
+    assert_no_64bit_tokens(mem_out.wgsl)
+    validate_with_naga_if_present(mem_out.wgsl)
+
+    # Trailing unsupported statement after legal store fails closed
+    let string trail_params ← «(array § §)»(sexp_buf("ro", "Read", "F32"), sexp_buf("rw", "ReadWrite", "F32"))
+    let string trail_body ← «(array § § (string "Barrier") (string "Return"))»(sexp_let(0, sexp_load("ro", sexp_const_u32("0"))), sexp_store_buf("rw", sexp_const_u32("0"), sexp_arith("Add", sexp_var_ref(0), sexp_const_f32("4607182418800017408"))))
+    let StageError trail_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_trail", "k_trail", "Bounded", [1, 1, 1], [64, 1, 1], trail_params, trail_body)))
+    assert trail_err.issue ≡ "wgsl_kir_control_refused"
+    assert trail_err.shape ≡ "unsupported-barrier"
+}
+
+# Migrated from kir_control.fab
+test "preserves branch-only assignments, partial-workgroup 514-element guard, and refuses bad control via emit_admitted_stage" {
+    let string tid_x ← «(object ("ThreadId" (string "X")))»
+    let string then_b ← «(array § § §)»(sexp_let(2, sexp_const_f32("4607182418800017408")), sexp_assign(0, sexp_var_ref(2)), sexp_assign(1, «(object ("Const" (object ("Int" (object ("ty" (string "I64")) ("value" (string "10")))))))»))
+    let string else_b ← «(array § § §)»(sexp_let(3, sexp_const_f32("4611686018427387904")), sexp_assign(0, sexp_var_ref(3)), sexp_assign(1, «(object ("Const" (object ("Int" (object ("ty" (string "I64")) ("value" (string "20")))))))»))
+    let string wide_guard ← sexp_compare("Gt", sexp_var_ref(1), «(object ("Const" (object ("Int" (object ("ty" (string "I64")) ("value" (string "20")))))))»)
+    let string br_body ← «(array § § § § § § § (string "Return"))»(sexp_var_decl(0, "F32"), sexp_var_decl(1, "I64"), sexp_assign(0, sexp_const_f32("0")), sexp_assign(1, «(object ("Const" (object ("Int" (object ("ty" (string "I64")) ("value" (string "1")))))))»), sexp_if(sexp_compare("Lt", tid_x, sexp_const_u32("32")), then_b, else_b), sexp_let(4, sexp_var_ref(0)), sexp_if(wide_guard, «(array (string "Return"))», "(array)"))
+    let StageOutput br_out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_branch", "k_branch", "Bounded", [1, 1, 1], [64, 1, 1], "(array)", br_body)))
+    assert ¬ br_out.wgsl.contains("select(")
+    assert br_out.wgsl.contains("    if ((lid.x < 32u)) {\n")
+    assert br_out.wgsl.contains("        let v_2: f32 = bitcast<f32>(0x3f800000u);\n")
+    assert br_out.wgsl.contains("        v_0 = v_2;\n")
+    assert br_out.wgsl.contains("        v_1 = 10i;\n")
+    assert br_out.wgsl.contains("    } else {\n")
+    assert br_out.wgsl.contains("        let v_3: f32 = bitcast<f32>(0x40000000u);\n")
+    assert br_out.wgsl.contains("        v_0 = v_3;\n")
+    assert br_out.wgsl.contains("        v_1 = 20i;\n")
+    assert br_out.wgsl.contains("    }\n")
+    assert br_out.wgsl.contains("    let v_4: f32 = v_0;\n")
+    assert br_out.wgsl.contains("    if ((v_1 > 20i)) {\n        return;\n    }\n")
+    assert_no_64bit_tokens(br_out.wgsl)
+    validate_with_naga_if_present(br_out.wgsl)
+
+    # Partial-workgroup 514-element 9x64 guard + nested conditionals
+    let string lane_u64 ← «(object ("Arith" (array (string "Add") (object ("Arith" (array (string "Mul") (object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "U64")) ("value" (object ("GroupId" (string "X"))))))) (object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "U64")) ("value" (object ("GroupSize" (string "X")))))))))) (object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "U64")) ("value" (object ("ThreadId" (string "X"))))))))))»
+    let string guard_if ← sexp_if(sexp_compare("Ge", lane_u64, «(object ("Const" (object ("Int" (object ("ty" (string "U64")) ("value" (string "514")))))))»), «(array (string "Return"))», "(array)")
+    let string inner_if ← sexp_if(sexp_compare("Lt", sexp_var_ref(2), sexp_const_u32("16")), «(array § §)»(sexp_assign(0, sexp_const_f32("4607182418800017408")), sexp_assign(1, sexp_const_i32("1"))), «(array § §)»(sexp_assign(0, sexp_const_f32("4611686018427387904")), sexp_assign(1, sexp_const_i32("2"))))
+    let string outer_if ← sexp_if(sexp_compare("Lt", sexp_var_ref(2), sexp_const_u32("32")), «(array §)»(inner_if), «(array § §)»(sexp_assign(0, sexp_const_f32("4616189618054758400")), sexp_assign(1, sexp_const_i32("3"))))
+    let string b514 ← «(array § § § § § § § (string "Return"))»(sexp_var_decl(0, "F32"), sexp_var_decl(1, "I32"), sexp_assign(0, sexp_const_f32("0")), sexp_assign(1, sexp_const_i32("0")), guard_if, sexp_let(2, tid_x), outer_if)
+    let StageOutput out_514 ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_514", "k_514", "Bounded", [9, 1, 1], [64, 1, 1], "(array)", b514)))
+    assert out_514.wgsl.contains("if ((((wg_id.x * 64u) + lid.x) >= 514u)) {\n        return;\n    }\n")
+    assert out_514.wgsl.contains("    if ((v_2 < 32u)) {\n        if ((v_2 < 16u)) {\n            v_0 = bitcast<f32>(0x3f800000u);\n            v_1 = 1i;\n        } else {\n            v_0 = bitcast<f32>(0x40000000u);\n            v_1 = 2i;\n        }\n    } else {\n        v_0 = bitcast<f32>(0x40800000u);\n        v_1 = 3i;\n    }\n")
+    assert ¬ out_514.wgsl.contains("select(")
+    assert_no_64bit_tokens(out_514.wgsl)
+    validate_with_naga_if_present(out_514.wgsl)
+
+    # Non-boolean If condition and unproved wide If guard refused
+    for from [sexp_const_i32("1"), sexp_const_u32("1"), sexp_const_f32("4607182418800017408")] let bad_cond {
+        let StageError cond_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_nb", "k_nb", "Bounded", [1, 1, 1], [64, 1, 1], "(array)", «(array § (string "Return"))»(sexp_if(bad_cond, "(array)", "(array)")))))
+        assert cond_err.issue ≡ "wgsl_kir_type_refused"
+        assert cond_err.shape ≡ "type-mismatch"
+    }
+
+    let string uw_params ← «(array §)»(sexp_buf("b0", "Read", "U32"))
+    let string uw_guard ← sexp_compare("Ge", sexp_convert("U64", sexp_load("b0", sexp_const_u32("0"))), «(object ("Const" (object ("Int" (object ("ty" (string "U64")) ("value" (string "10")))))))»)
+    let StageError uw_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_uw", "k_uw", "Bounded", [1, 1, 1], [64, 1, 1], uw_params, «(array § (string "Return"))»(sexp_if(uw_guard, «(array (string "Return"))», "(array)")))))
+    assert uw_err.issue ≡ "wgsl_kir_wide_refused"
+    assert uw_err.shape ≡ "unproved-range"
 }

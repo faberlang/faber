@@ -4,8 +4,8 @@ locale = "en"
 +++ faber
 # WebGPU Shading Language (.wgsl) source emitter over canonical `+++ sexp hir`.
 
-import from "norma:hir/envelope"
-import from "norma:sexp"
+import from "faber:hir/envelope"
+import from "faber:sexp"
 
 import from "./hir"
 import from "./protocol"
@@ -82,20 +82,15 @@ fn sanitize_ident(string raw) → string {
     if s.length() ≡ 0 then return "fab_id"
 
     switch s {
-        case "fn", "let", "var", "const", "struct", "if", "else", "for", "while", "loop",
-             "break", "continue", "return", "switch", "case", "default", "true", "false",
-             "i32", "u32", "f32", "f16", "bool", "vec2", "vec3", "vec4", "mat2x2", "mat3x3",
-             "mat4x4", "array", "ptr", "override", "alias", "discard", "select", "workgroup" {
-            return "fab_§"(s)
-        }
-        default { return s }
+        case "fn", "let", "var", "const", "struct", "if", "else", "for", "while", "loop", "break", "continue", "return", "switch", "case", "default", "true", "false", "i32", "u32", "f32", "f16", "bool", "vec2", "vec3", "vec4", "mat2x2", "mat3x3", "mat4x4", "array", "ptr", "override", "alias", "discard", "select", "workgroup" then return "fab_§"(s)
+        default then return s
     }
 }
 
 fn wgsl_primitive_type(mut Emitter em, string p) → string {
     switch p {
-        case "bool" { return "bool" }
-        case "void", "unit", "never" { return "void" }
+        case "bool" then return "bool"
+        case "void", "unit", "never" then return "void"
         case "int" {
             em.fail(protocol.ISSUE_UNSUPPORTED, "64-bit integer", "unsupported on target wgsl: 64-bit integer type `int` is not supported in WGSL; use `i32` or `u32`")
             return ""
@@ -114,8 +109,8 @@ fn wgsl_primitive_type(mut Emitter em, string p) → string {
 fn wgsl_sized_numeric(mut Emitter em, string fam, string wtxt) → string {
     if fam ≡ "int" {
         switch wtxt {
-            case "i32" { return "i32" }
-            case "u32" { return "u32" }
+            case "i32" then return "i32"
+            case "u32" then return "u32"
             case "i64", "u64" {
                 em.fail(protocol.ISSUE_UNSUPPORTED, "64-bit integer", "unsupported on target wgsl: 64-bit integer `§` is not supported in WGSL"(wtxt))
                 return ""
@@ -129,7 +124,7 @@ fn wgsl_sized_numeric(mut Emitter em, string fam, string wtxt) → string {
 
     if fam ≡ "float" {
         switch wtxt {
-            case "f32" { return "f32" }
+            case "f32" then return "f32"
             case "f64" {
                 em.fail(protocol.ISSUE_UNSUPPORTED, "64-bit float", "unsupported on target wgsl: 64-bit float `f64` is not supported in WGSL")
                 return ""
@@ -167,7 +162,7 @@ fn wgsl_type(mut Emitter em, signed ty_id) → string {
         return wgsl_sized_numeric(mut em, fam, wtxt)
     }
 
-    if (tag ≡ "struct" or tag ≡ "record" or tag ≡ "nominal") and ks.length() ≽ 2 {
+    if tag ∈ ["struct", "record", "nominal"] and ks.length() ≽ 2 {
         let signed did ← hir.decode_def_id(em.tree, ks[1])
         let string dk ← def_key(did)
 
@@ -190,7 +185,7 @@ fn is_void_type(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool 
 
     if hir.head_sym(tree, nid) ≡ "primitive" and ks.length() ≽ 2 {
         let string p ← hir.atom_text(tree, ks[1])
-        return p ≡ "void" or p ≡ "unit" or p ≡ "never"
+        return p ∈ ["void", "unit", "never"]
     }
 
     return false
@@ -204,7 +199,7 @@ fn struct_def_from_type(sexp.Tree tree, list<signed> type_nodes, signed ty_id) �
     let list<signed> ks ← hir.kids_or_empty(tree, nid)
     let string tag ← hir.head_sym(tree, nid)
 
-    if (tag ≡ "struct" or tag ≡ "record" or tag ≡ "nominal") and ks.length() ≽ 2 {
+    if tag ∈ ["struct", "record", "nominal"] and ks.length() ≽ 2 {
         return hir.decode_def_id(tree, ks[1])
     }
 
@@ -214,7 +209,9 @@ fn struct_def_from_type(sexp.Tree tree, list<signed> type_nodes, signed ty_id) �
 fn emit_int_literal(sexp.Tree tree, list<signed> type_nodes, string raw, signed ty_id) → string {
     let signed nid ← hir.resolve_alias_node(tree, type_nodes, ty_id)
 
-    if nid ≺ 0 or hir.head_sym(tree, nid) ≢ "sized-numeric" then return raw
+    if nid ≺ 0 or hir.head_sym(tree, nid) ≢ "sized-numeric" {
+        return raw
+    }
 
     let list<signed> tks ← hir.kids_or_empty(tree, nid)
 
@@ -237,9 +234,13 @@ fn emit_literal_expr(mut Emitter em, signed lit, signed ty_id) → string {
         return emit_int_literal(em.tree, em.type_nodes, hir.atom_text(em.tree, lks[1]), ty_id)
     }
 
-    if ltag ≡ "float-text" and lks.length() ≽ 3 then return hir.atom_text(em.tree, lks[2])
+    if ltag ≡ "float-text" and lks.length() ≽ 3 {
+        return hir.atom_text(em.tree, lks[2])
+    }
 
-    if ltag ≡ "float" and lks.length() ≽ 2 then return hir.atom_text(em.tree, lks[1])
+    if ltag ≡ "float" and lks.length() ≽ 2 {
+        return hir.atom_text(em.tree, lks[1])
+    }
 
     if ltag ≡ "bool" and lks.length() ≽ 2 {
         return when hir.parse_bool_atom(em.tree, lks[1]) then "true" else "false"
@@ -268,9 +269,9 @@ fn emit_unary_expr(mut Emitter em, list<signed> kks) → string {
     if em.has_err() then return ""
 
     switch op {
-        case "neg" { return "(-§)"(inner) }
-        case "not" { return "(!§)"(inner) }
-        case "bit-not", "bitnot" { return "(~§)"(inner) }
+        case "neg" then return "(-§)"(inner)
+        case "not" then return "(!§)"(inner)
+        case "bit-not", "bitnot" then return "(~§)"(inner)
         default {
             em.fail(protocol.ISSUE_NOT_YET, "unary op §"(op), "unsupported on target wgsl: unary op `§`"(op))
             return ""
@@ -293,12 +294,12 @@ fn emit_div_mod_expr(mut Emitter em, string op, string lhs, string rhs, signed l
     if em.has_err() then return ""
 
     if wty ≡ "i32" {
-        if op ≡ "div" or op ≡ "floor-div" then return "faber_floor_div_i32(§, §)"(lhs, rhs)
+        if op ∈ ["div", "floor-div"] then return "faber_floor_div_i32(§, §)"(lhs, rhs)
 
         return "faber_floor_mod_i32(§, §)"(lhs, rhs)
     }
 
-    if op ≡ "div" or op ≡ "floor-div" then return "(§ / §)"(lhs, rhs)
+    if op ∈ ["div", "floor-div"] then return "(§ / §)"(lhs, rhs)
 
     return "(§ % §)"(lhs, rhs)
 }
@@ -311,23 +312,23 @@ fn emit_binary_expr(mut Emitter em, list<signed> kks) → string {
     if em.has_err() then return ""
 
     switch op {
-        case "add" { return "(§ + §)"(lhs, rhs) }
-        case "sub" { return "(§ - §)"(lhs, rhs) }
-        case "mul" { return "(§ * §)"(lhs, rhs) }
-        case "div", "floor-div", "rem", "mod" { return emit_div_mod_expr(mut em, op, lhs, rhs, kks[2]) }
-        case "eq" { return "(§ == §)"(lhs, rhs) }
-        case "ne", "neq", "not-eq" { return "(§ != §)"(lhs, rhs) }
-        case "lt" { return "(§ < §)"(lhs, rhs) }
-        case "le", "lte", "lt-eq" { return "(§ <= §)"(lhs, rhs) }
-        case "gt" { return "(§ > §)"(lhs, rhs) }
-        case "ge", "gte", "gt-eq" { return "(§ >= §)"(lhs, rhs) }
-        case "and" { return "(§ && §)"(lhs, rhs) }
-        case "or" { return "(§ || §)"(lhs, rhs) }
-        case "bit-and", "bitand" { return "(§ & §)"(lhs, rhs) }
-        case "bit-or", "bitor" { return "(§ | §)"(lhs, rhs) }
-        case "bit-xor", "bitxor" { return "(§ ^ §)"(lhs, rhs) }
-        case "shl" { return "(§ << u32(§))"(lhs, rhs) }
-        case "shr" { return "(§ >> u32(§))"(lhs, rhs) }
+        case "add" then return "(§ + §)"(lhs, rhs)
+        case "sub" then return "(§ - §)"(lhs, rhs)
+        case "mul" then return "(§ * §)"(lhs, rhs)
+        case "div", "floor-div", "rem", "mod" then return emit_div_mod_expr(mut em, op, lhs, rhs, kks[2])
+        case "eq" then return "(§ == §)"(lhs, rhs)
+        case "ne", "neq", "not-eq" then return "(§ != §)"(lhs, rhs)
+        case "lt" then return "(§ < §)"(lhs, rhs)
+        case "le", "lte", "lt-eq" then return "(§ <= §)"(lhs, rhs)
+        case "gt" then return "(§ > §)"(lhs, rhs)
+        case "ge", "gte", "gt-eq" then return "(§ >= §)"(lhs, rhs)
+        case "and" then return "(§ && §)"(lhs, rhs)
+        case "or" then return "(§ || §)"(lhs, rhs)
+        case "bit-and", "bitand" then return "(§ & §)"(lhs, rhs)
+        case "bit-or", "bitor" then return "(§ | §)"(lhs, rhs)
+        case "bit-xor", "bitxor" then return "(§ ^ §)"(lhs, rhs)
+        case "shl" then return "(§ << u32(§))"(lhs, rhs)
+        case "shr" then return "(§ >> u32(§))"(lhs, rhs)
         default {
             em.fail(protocol.ISSUE_NOT_YET, "binary op §"(op), "unsupported on target wgsl: binary op `§`"(op))
             return ""
@@ -345,9 +346,7 @@ fn emit_conversion_expr(mut Emitter em, list<signed> kks) → string {
 
     if em.has_err() then return ""
 
-    if wty ≡ "i32" or wty ≡ "u32" or wty ≡ "f32" or wty ≡ "bool" {
-        return "§(§)"(wty, inner)
-    }
+    if wty ∈ ["i32", "u32", "f32", "bool"] then return "§(§)"(wty, inner)
 
     return inner
 }
@@ -375,6 +374,27 @@ fn emit_call_expr(mut Emitter em, list<signed> kks) → string {
     return "§(§)"(callee, args.join(", "))
 }
 
+fn collect_ascribe_fields(mut Emitter em, list<signed> eks) → map<string, string> {
+    mut map<string, string> by_name ← {}
+
+    for range 1 ‥ eks.length() let idx {
+        let list<signed> entry ← hir.kids_or_empty(em.tree, eks[idx])
+
+        if entry.length() ≺ 3 then continue
+
+        let list<signed> key_ks ← hir.kids_or_empty(em.tree, entry[1])
+        let string raw_fnm ← when key_ks.length() ≽ 2 then hir.atom_text(em.tree, key_ks[1]) else hir.atom_text(em.tree, entry[1])
+        let string fnm ← sanitize_ident(raw_fnm)
+        let string fv ← emit_expr(mut em, entry[2])
+
+        if em.has_err() then return {}
+
+        by_name[fnm] ← fv
+    }
+
+    return by_name
+}
+
 fn emit_ascribe_expr(mut Emitter em, list<signed> kks) → string {
     if kks.length() ≺ 4 {
         em.fail(protocol.ISSUE_NOT_YET, "ascribe", "unsupported on target wgsl: ascribe expression")
@@ -385,38 +405,24 @@ fn emit_ascribe_expr(mut Emitter em, list<signed> kks) → string {
     let signed did ← struct_def_from_type(em.tree, em.type_nodes, ty_id)
     let string dk ← def_key(did)
 
-    if ¬(dk ∈ em.structs) then return emit_expr(mut em, kks[1])
+    if ¬ (dk ∈ em.structs) then return emit_expr(mut em, kks[1])
 
     let StructInfo si ↤ em.structs[dk]
     let list<signed> eks ← hir.kids_or_empty(em.tree, kks[3])
-    mut map<string, string> by_name ← {}
+    let map<string, string> by_name ← collect_ascribe_fields(mut em, eks)
 
-    for range 1 ‥ eks.length() let idx {
-        let list<signed> entry ← hir.kids_or_empty(em.tree, eks[idx])
-
-        if entry.length() ≽ 3 {
-            let list<signed> key_ks ← hir.kids_or_empty(em.tree, entry[1])
-            let string raw_fnm ← when key_ks.length() ≽ 2 then hir.atom_text(em.tree, key_ks[1]) else hir.atom_text(em.tree, entry[1])
-            let string fnm ← sanitize_ident(raw_fnm)
-            let string fv ← emit_expr(mut em, entry[2])
-
-            if em.has_err() then return ""
-
-            by_name[fnm] ← fv
-        }
-    }
+    if em.has_err() then return ""
 
     mut list<string> ordered ← []
 
     for from si.field_names let fnm {
-        if fnm ∈ by_name {
-            let string fv ↤ by_name[fnm]
-            ordered.append(fv)
-        }
-        else {
+        if fnm ∉ by_name {
             em.fail(protocol.ISSUE_UNSUPPORTED, "missing struct field", "missing field `§` in struct literal"(fnm))
             return ""
         }
+
+        let string fv ↤ by_name[fnm]
+        ordered.append(fv)
     }
 
     return "§(§)"(si.name, ordered.join(", "))
@@ -424,12 +430,12 @@ fn emit_ascribe_expr(mut Emitter em, list<signed> kks) → string {
 
 fn emit_expr_kind(mut Emitter em, string ktag, list<signed> kks, signed ty_id) → string {
     switch ktag {
-        case "literal" { return emit_literal_expr(mut em, kks[1], ty_id) }
-        case "path" { return emit_path_expr(mut em, kks) }
-        case "unary" { return emit_unary_expr(mut em, kks) }
-        case "binary" { return emit_binary_expr(mut em, kks) }
-        case "conversion" { return emit_conversion_expr(mut em, kks) }
-        case "call" { return emit_call_expr(mut em, kks) }
+        case "literal" then return emit_literal_expr(mut em, kks[1], ty_id)
+        case "path" then return emit_path_expr(mut em, kks)
+        case "unary" then return emit_unary_expr(mut em, kks)
+        case "binary" then return emit_binary_expr(mut em, kks)
+        case "conversion" then return emit_conversion_expr(mut em, kks)
+        case "call" then return emit_call_expr(mut em, kks)
         case "field" {
             let string base ← emit_expr(mut em, kks[1])
 
@@ -437,7 +443,7 @@ fn emit_expr_kind(mut Emitter em, string ktag, list<signed> kks, signed ty_id) �
 
             return "§.§"(base, sanitize_ident(hir.atom_text(em.tree, kks[2])))
         }
-        case "ascribe" { return emit_ascribe_expr(mut em, kks) }
+        case "ascribe" then return emit_ascribe_expr(mut em, kks)
         case "conditional" {
             let string c ← emit_expr(mut em, kks[1])
             let string t ← emit_expr(mut em, kks[2])
@@ -507,7 +513,7 @@ fn emit_if_stmt(mut Emitter em, list<signed> ekks, string indent) → list<strin
         lines.append(ln)
     }
 
-    if ¬hir.is_nil(em.tree, ekks[3]) {
+    if ¬ hir.is_nil(em.tree, ekks[3]) {
         lines.append("§} else {"(indent))
         let list<string> else_l ← emit_block_stmts(mut em, ekks[3], indent + "    ")
 
@@ -523,7 +529,7 @@ fn emit_if_stmt(mut Emitter em, list<signed> ekks, string indent) → list<strin
 }
 
 fn emit_wgsl_range_step(mut Emitter em, list<signed> rks, string wty) → string {
-    if ¬hir.is_nil(em.tree, rks[3]) then return emit_expr(mut em, rks[3])
+    if ¬ hir.is_nil(em.tree, rks[3]) then return emit_expr(mut em, rks[3])
 
     return when wty ≡ "u32" then "1u" else "1i"
 }
@@ -565,7 +571,7 @@ fn emit_for_stmt(mut Emitter em, list<signed> ekks, string indent) → list<stri
     let bool inclusive ← hir.atom_text(em.tree, rks[6]) ≡ "inclusive"
     let string step_fact ← hir.atom_text(em.tree, rks[7])
 
-    if ¬hir.is_nil(em.tree, rks[3]) and step_fact ≢ "known-positive" {
+    if ¬ hir.is_nil(em.tree, rks[3]) and step_fact ≢ "known-positive" {
         em.fail(protocol.ISSUE_NOT_YET, "range step", "unsupported on target wgsl: dynamic or unproven range steps are not supported")
         return empty_lines
     }
@@ -592,7 +598,7 @@ fn emit_wgsl_range_loop(string tag, string bname, string wty, string sv, string 
     let string cmp ← when inclusive then "<=" else "<"
     let string dcmp ← ">="
 
-    if ¬descending {
+    if ¬ descending {
         let string done_tmp ← "§_done"(tag)
         lines.append("§var §: § = §;"(indent, bname, wty, s_tmp))
         lines.append("§var §: bool = false;"(indent, done_tmp))
@@ -656,13 +662,13 @@ fn emit_expr_stmt(mut Emitter em, signed inner, string indent) → list<string> 
                 lines.append("§§ = §;"(indent, dst, src))
                 return lines
             }
-            case "if" { return emit_if_stmt(mut em, ekks, indent) }
-            case "for" { return emit_for_stmt(mut em, ekks, indent) }
+            case "if" then return emit_if_stmt(mut em, ekks, indent)
+            case "for" then return emit_for_stmt(mut em, ekks, indent)
             case "sink-into" {
                 em.fail(protocol.ISSUE_UNSUPPORTED, "host io", "unsupported on target wgsl: host console I/O is not available in WGSL shaders")
                 return lines
             }
-            default { }
+            default {}
         }
     }
 
@@ -687,7 +693,7 @@ fn emit_local_stmt(mut Emitter em, list<signed> lks, string indent) → list<str
     let string kw ← when is_m then "var" else "let"
     em.bind_name(did, nm)
 
-    if ¬hir.is_nil(em.tree, lks[4]) {
+    if ¬ hir.is_nil(em.tree, lks[4]) {
         let string iv ← emit_expr(mut em, lks[4])
 
         if em.has_err() then return lines
@@ -708,7 +714,7 @@ fn emit_stmt_kind(mut Emitter em, string ktag, list<signed> kks, string indent) 
             return emit_local_stmt(mut em, lks, indent)
         }
         case "return" {
-            if kks.length() ≽ 2 and ¬hir.is_nil(em.tree, kks[1]) {
+            if kks.length() ≽ 2 and ¬ hir.is_nil(em.tree, kks[1]) {
                 let string rv ← emit_expr(mut em, kks[1])
 
                 if em.has_err() then return []
@@ -718,7 +724,7 @@ fn emit_stmt_kind(mut Emitter em, string ktag, list<signed> kks, string indent) 
 
             return ["§return;"(indent)]
         }
-        case "expr", "expression" { return emit_expr_stmt(mut em, kks[1], indent) }
+        case "expr", "expression" then return emit_expr_stmt(mut em, kks[1], indent)
         case "break", "continue" {
             if kks.length() ≻ 1 {
                 em.fail(protocol.ISSUE_NOT_YET, "targeted §"(ktag), "unsupported on target wgsl: targeted `§ at [...]` jump"(ktag))
@@ -828,7 +834,7 @@ fn register_item(mut Emitter em, signed did, signed body, mut list<signed> fn_no
         return
     }
 
-    if btag ≡ "const" or btag ≡ "constant" {
+    if btag ∈ ["const", "constant"] {
         if bks.length() ≺ 4 {
             em.fail("wgsl_schema_error", "constant", "malformed constant declaration in HIR artifact")
             return
@@ -855,7 +861,9 @@ fn register_items(mut Emitter em, signed items_node, mut list<signed> fn_nodes, 
 
         let signed did ← hir.decode_def_id(em.tree, iks[2])
 
-        if did ≽ 0 and did ≺ BUILTIN_DEF_LIMIT then continue
+        if did ≽ 0 and did ≺ BUILTIN_DEF_LIMIT {
+            continue
+        }
 
         register_item(mut em, did, iks[4], mut fn_nodes, mut fn_defs, mut type_defs, mut const_defs)
 
@@ -917,25 +925,7 @@ fn emit_function_def(mut Emitter em, signed fnode, signed fdid) → string {
 }
 
 fn assemble_module(list<string> type_defs, list<string> const_defs, list<string> emitted_fns, list<string> main_body, bool has_entry) → string {
-    mut list<string> out ← [
-        "fn faber_floor_div_i32(a: i32, b: i32) -> i32 {",
-        "    var q: i32 = a / b;",
-        "    let r: i32 = a % b;",
-        "    if (r != 0i && ((r < 0i) != (b < 0i))) {",
-        "        q = q - 1i;",
-        "    }",
-        "    return q;",
-        "}",
-        "",
-        "fn faber_floor_mod_i32(a: i32, b: i32) -> i32 {",
-        "    var r: i32 = a % b;",
-        "    if (r != 0i && ((r < 0i) != (b < 0i))) {",
-        "        r = r + b;",
-        "    }",
-        "    return r;",
-        "}",
-        ""
-    ]
+    mut list<string> out ← ["fn faber_floor_div_i32(a: i32, b: i32) -> i32 {", "    var q: i32 = a / b;", "    let r: i32 = a % b;", "    if (r != 0i && ((r < 0i) != (b < 0i))) {", "        q = q - 1i;", "    }", "    return q;", "}", "", "fn faber_floor_mod_i32(a: i32, b: i32) -> i32 {", "    var r: i32 = a % b;", "    if (r != 0i && ((r < 0i) != (b < 0i))) {", "        r = r + b;", "    }", "    return r;", "}", ""]
 
     for from type_defs let td {
         out.append(td)
@@ -990,7 +980,9 @@ fn validate_module_node(sexp.Tree tree) → signed {
     let signed root ← tree.root
     let list<signed> rks ← hir.kids_or_empty(tree, root)
 
-    if rks.length() ≺ 2 or hir.head_sym(tree, root) ≢ "artifact" then return -1
+    if rks.length() ≺ 2 or hir.head_sym(tree, root) ≢ "artifact" {
+        return -1
+    }
 
     let signed mod_node ← hir.find_child_by_tag(tree, root, "module")
 
@@ -1000,21 +992,15 @@ fn validate_module_node(sexp.Tree tree) → signed {
 }
 
 fn check_preconditions(sexp.Tree tree, signed mod_node) → EmitOutput {
-    if hir.tree_contains_tag(tree, mod_node, "error") {
-        return emit_err(protocol.ISSUE_UNSUPPORTED, "error placeholder", "unsupported on target wgsl: error placeholder")
-    }
+    if hir.tree_contains_tag(tree, mod_node, "error") then return emit_err(protocol.ISSUE_UNSUPPORTED, "error placeholder", "unsupported on target wgsl: error placeholder")
 
-    if hir.tree_contains_tag(tree, mod_node, "family-pattern") {
-        return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target wgsl: family pattern")
-    }
+    if hir.tree_contains_tag(tree, mod_node, "family-pattern") then return emit_err(protocol.ISSUE_NOT_YET, "family pattern", "unsupported on target wgsl: family pattern")
 
     let list<signed> mks ← hir.kids_or_empty(tree, mod_node)
 
-    if mks.length() ≺ 6 {
-        return emit_err("wgsl_schema_error", "module", "malformed (module ...) section in HIR artifact")
-    }
+    if mks.length() ≺ 6 then return emit_err("wgsl_schema_error", "module", "malformed (module ...) section in HIR artifact")
 
-    if ¬hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) {
+    if ¬ hir.is_nil(tree, mks[4]) or hir.parse_bool_atom(tree, mks[5]) {
         return emit_err(protocol.ISSUE_NOT_YET, "entry with arguments or async", "unsupported on target wgsl: entry with arguments or async")
     }
 
@@ -1060,29 +1046,19 @@ fn emit_hir_tree(sexp.Tree tree) → EmitOutput {
 
     let EmitOutput hdr ← validate_header_node(tree, tree.root)
 
-    if ¬hdr.ok then return hdr
+    if ¬ hdr.ok then return hdr
 
     if mod_node ≺ 0 then return emit_err("wgsl_schema_error", "module", "missing (module ...) section in artifact")
 
     let EmitOutput pre ← check_preconditions(tree, mod_node)
 
-    if ¬pre.ok then return pre
+    if ¬ pre.ok then return pre
 
     let list<signed> mks ← hir.kids_or_empty(tree, mod_node)
     let list<signed> type_nodes ← hir.extract_type_nodes(tree, tree.root)
     let signed items_node ← mks[1]
     let signed entry_node ← mks[2]
-    let bool has_entry ← ¬hir.is_nil(tree, entry_node)
-    mut Emitter em ← Emitter {
-        tree ← tree,
-        type_nodes ← type_nodes,
-        def_names ← {},
-        fns ← {},
-        structs ← {},
-        tmp_counter ← 0,
-        err_issue ← "",
-        err_shape ← "",
-        err_msg ← ""
-    }
+    let bool has_entry ← ¬ hir.is_nil(tree, entry_node)
+    mut Emitter em ← Emitter { tree ← tree, type_nodes ← type_nodes, def_names ← {}, fns ← {}, structs ← {}, tmp_counter ← 0, err_issue ← "", err_shape ← "", err_msg ← "" }
     return run_emitter(mut em, items_node, entry_node, has_entry)
 }

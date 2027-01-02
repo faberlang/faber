@@ -345,6 +345,26 @@ fn resolve_convert_target_ty(body.Node node, kir_bounds.NodeBound nb, string wid
     throw type_error("unsupported-type", "Convert target type `§` is unsupported in WGSL index expression"(node.ty))
 }
 
+fn try_fold_convert_roundtrip(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed child_id, string child_ty, string target_ty) → kir_locals.TypedExpr ∪ none ⇥ kir_locals.CodegenError {
+    let body.Node child_node ← decoded.nodes[child_id]
+
+    if child_node.kind ≢ "Convert" or child_node.policy ≢ "Plain" or child_node.policy_ranged or child_node.children.length() ≢ 1 {
+        return null
+    }
+
+    let kir_bounds.NodeBound child_nb ← report.nodes[child_id]
+
+    if ¬ child_nb.proved or child_nb.refusal_shape ≢ "" or ¬ fits_wgsl_carrier(child_ty, child_nb.lo, child_nb.hi) {
+        return null
+    }
+
+    let kir_locals.TypedExpr grand ← emit_proven_index_expr(w, decoded, report, child_node.children[0])
+
+    if grand.wgsl_ty ≡ target_ty then return grand
+
+    return null
+}
+
 fn emit_convert_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node node, kir_bounds.NodeBound nb, string wide_ty) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
     if node.children.length() ≢ 1 then throw stmt_error("invalid", "malformed-expr", "program `§`, stage `§`: Convert node requires 1 child, got §"(w.entry.program_name, w.entry.logical_name, node.children.length()))
 
@@ -366,6 +386,13 @@ fn emit_convert_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bound
         let string shape ← when nb.refusal_shape ≢ "" then nb.refusal_shape else "unproved-sign-crossing"
         let string msg ← when nb.refusal_reason ≢ "" then nb.refusal_reason else "Convert sign-domain crossing from `§` to `§` lacks proven range"(child.wgsl_ty, target_ty)
         throw wide_error(shape, msg)
+    }
+
+    let kir_locals.TypedExpr ∪ none folded ← try_fold_convert_roundtrip(w, decoded, report, child_id, child.wgsl_ty, target_ty)
+
+    if folded ≢ null {
+        let kir_locals.TypedExpr grand ↤ folded
+        return grand
     }
 
     return kir_locals.TypedExpr { code ← "§(§)"(target_ty, child.code), wgsl_ty ← target_ty }
@@ -1552,7 +1579,20 @@ test "refuses overflowing product, negative unsigned result, unsupported policie
     assert err_cross.shape ≡ "unproved-sign-crossing"
     let kir_locals.TypedExpr ok_u32 ← emit_proven_index_expr(w_cross, dec_cross, rep_cross, conv_ok_u32) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
     assert ok_u32.wgsl_ty ≡ "u32"
-    assert ok_u32.code.starts_with("u32(")
+    assert ok_u32.code ≡ "((wg_id.x * 64u) + lid.x)"
+
+    # Non-round-trip proven i32 -> u32 conversion still emits explicit u32(...) cast.
+    mut BodyBuilder b_nonrt ← new_builder()
+    let signed c7_nr ← add_int(mut b_nonrt, "I32", "7")
+    let signed conv_nr ← add_convert(mut b_nonrt, "U32", c7_nr, "Plain", false)
+    let signed zf_nr ← add_f32(mut b_nonrt, "0")
+    let signed st_nr ← add_store(mut b_nonrt, "b0", conv_nr, zf_nr)
+    let body.Body dec_nr ← finish_body(mut b_nonrt, [st_nr])
+    let kir_bounds.BoundsReport rep_nr ← kir_bounds.analyze_body(dec_nr, stg_ov.launch)
+    let kir_locals.BodyWriter w_nr ← make_writer(stg_ov, dec_nr)
+    let kir_locals.TypedExpr ok_nr ← emit_proven_index_expr(w_nr, dec_nr, rep_nr, conv_nr) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert ok_nr.wgsl_ty ≡ "u32"
+    assert ok_nr.code ≡ "u32(7i)"
 
     # Immutable Let assignment and type mismatch in Assign
     let signed let_imm ← add_let(mut b_cross, 4, conv_ok_u32)
@@ -1634,4 +1674,67 @@ test "parenthesizes negative constant in Unary(Neg) index expression and validat
     assert ¬ full_wgsl.contains("--")
     assert_no_64bit_tokens(full_wgsl)
     validate_with_naga_if_present(full_wgsl)
+}
+
+test "folds valid u32(i32(x)) and i32(u32(x)) round-trips while still refusing invalid intermediate crossings" {
+    let kir_admit.AdmittedStage stage ← make_stage("p_fold_cvt", "k_fold_cvt", 1, 64)
+
+    # Case 1: Convert(U32, Convert(I64, Convert(U64, lane))) -> ((wg_id.x * 64u) + lid.x)
+    mut BodyBuilder b_u ← new_builder()
+    let signed lane_u64 ← add_lane_expr(mut b_u, "U64")
+    let signed lane_i64 ← add_convert(mut b_u, "I64", lane_u64, "Plain", false)
+    let signed lane_u32 ← add_convert(mut b_u, "U32", lane_i64, "Plain", false)
+    let signed zf_u ← add_f32(mut b_u, "0")
+    let signed st_u ← add_store(mut b_u, "b0", lane_u32, zf_u)
+    let body.Body dec_u ← finish_body(mut b_u, [st_u])
+    let kir_bounds.BoundsReport rep_u ← kir_bounds.analyze_body(dec_u, stage.launch)
+    assert rep_u.ok
+    let kir_locals.BodyWriter w_u ← make_writer(stage, dec_u)
+    let kir_locals.TypedExpr ex_u ← emit_buffer_index_expr(w_u, dec_u, rep_u, lane_u32) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert ex_u.wgsl_ty ≡ "u32"
+    assert ex_u.code ≡ "((wg_id.x * 64u) + lid.x)"
+    assert ¬ ex_u.code.contains("u32(i32(")
+
+    # Case 2: Convert(I32, Convert(U64, Const(I32, 7))) -> 7i
+    mut BodyBuilder b_i ← new_builder()
+    let signed c7_i32 ← add_int(mut b_i, "I32", "7")
+    let signed c7_u64 ← add_convert(mut b_i, "U64", c7_i32, "Plain", false)
+    let signed c7_i32_rt ← add_convert(mut b_i, "I32", c7_u64, "Plain", false)
+    let signed zf_i ← add_f32(mut b_i, "0")
+    let signed st_i ← add_store(mut b_i, "b0", c7_i32_rt, zf_i)
+    let body.Body dec_i ← finish_body(mut b_i, [st_i])
+    let kir_bounds.BoundsReport rep_i ← kir_bounds.analyze_body(dec_i, stage.launch)
+    assert rep_i.ok
+    let kir_locals.BodyWriter w_i ← make_writer(stage, dec_i)
+    let kir_locals.TypedExpr ex_i ← emit_buffer_index_expr(w_i, dec_i, rep_i, c7_i32_rt) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert ex_i.wgsl_ty ≡ "i32"
+    assert ex_i.code ≡ "7i"
+    assert ¬ ex_i.code.contains("i32(u32(")
+
+    # Case 3 (soundness): negative i32 through U64 and back to I32 MUST still be refused
+    mut BodyBuilder b_bad ← new_builder()
+    let signed neg1_i32 ← add_int(mut b_bad, "I32", "-1")
+    let signed neg1_u64 ← add_convert(mut b_bad, "U64", neg1_i32, "Plain", false)
+    let signed neg1_rt ← add_convert(mut b_bad, "I32", neg1_u64, "Plain", false)
+    let signed zf_b ← add_f32(mut b_bad, "0")
+    let signed st_b ← add_store(mut b_bad, "b0", neg1_rt, zf_b)
+    let body.Body dec_b ← finish_body(mut b_bad, [st_b])
+    let kir_bounds.BoundsReport rep_b ← kir_bounds.analyze_body(dec_b, stage.launch)
+    let kir_locals.BodyWriter w_b ← make_writer(stage, dec_b)
+    let kir_locals.CodegenError bad_err ← expect_index_err(w_b, dec_b, rep_b, neg1_rt)
+    assert bad_err.issue ≡ "wgsl_kir_wide_refused"
+
+    # Case 4 (soundness): non-Plain intermediate Convert MUST still be refused
+    mut BodyBuilder b_pol ← new_builder()
+    let signed p_u64 ← add_lane_expr(mut b_pol, "U64")
+    let signed p_i64 ← add_convert(mut b_pol, "I64", p_u64, "Wrapping", false)
+    let signed p_u32 ← add_convert(mut b_pol, "U32", p_i64, "Plain", false)
+    let signed zf_p ← add_f32(mut b_pol, "0")
+    let signed st_p ← add_store(mut b_pol, "b0", p_u32, zf_p)
+    let body.Body dec_p ← finish_body(mut b_pol, [st_p])
+    let kir_bounds.BoundsReport rep_p ← kir_bounds.analyze_body(dec_p, stage.launch)
+    let kir_locals.BodyWriter w_p ← make_writer(stage, dec_p)
+    let kir_locals.CodegenError pol_err ← expect_index_err(w_p, dec_p, rep_p, p_u32)
+    assert pol_err.issue ≡ "wgsl_kir_wide_refused"
+    assert pol_err.shape ≡ "unsupported-policy"
 }

@@ -4,8 +4,8 @@ locale = "en"
 +++ faber
 # External emitter plugin protocol helpers for `faber-emit-wgsl`.
 
-import from "norma:console"
-import from "norma:hir/envelope"
+import from "faber:console"
+import from "faber:hir/envelope"
 
 @ public
 const string TARGET = "wgsl"
@@ -71,7 +71,7 @@ fn json_escape(string s) → string {
     for from bytes at [i] let raw {
         let signed b ↤ raw ↦ u8
 
-        if b ≡ 34 or b ≡ 92 or b ≺ 32 {
+        if b ∈ [34, 92] or b ≺ 32 {
             if i ≻ start {
                 parts.append(bytes[start ‥ i] ↦ string ⊥ "")
             }

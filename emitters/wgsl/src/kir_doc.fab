@@ -119,6 +119,9 @@ fn decode_kir_bytes_with_limits(list<b8> bytes, kir.KirLimits kir_limits, body.L
             decoded_programs.append(kir.DecodedProgram { value ← prog })
         }
 
+        # PERF: `kir.check` decodes and validates each stage body internally but returns
+        # `void`, so `kir_stage.emit_admitted_stage` currently decodes the body a second
+        # time. Remove the duplicate decode once `faber:kir` exposes the checked body.
         let list<kir.CheckedProgram> ? ← kir.check(decoded_programs, body_limits)
         return entries
     }
