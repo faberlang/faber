@@ -132,6 +132,106 @@ fn is_wide_convert_node(kir_bounds.BoundsReport report, body.Node node) → bool
     return report.nodes[child_id].is_wide
 }
 
+class ConstF32Info {
+    let bool is_zero
+    let bool is_negative
+}
+
+fn hex_sign_bit_set(string hex) → bool {
+    for from ["0x8", "0x9", "0xa", "0xb", "0xc", "0xd", "0xe", "0xf"] let pfx {
+        if hex.starts_with(pfx) then return true
+    }
+
+    return false
+}
+
+fn const_f32_info_from_bits(string bits_text, bool flipped) → ConstF32Info ∪ none {
+    do {
+        let string hex ← kir_locals.f64_bits_text_to_f32_hex(bits_text)
+        let bool is_zero ← hex ∈ ["0x00000000", "0x80000000"]
+        let bool base_neg ← hex_sign_bit_set(hex)
+        let bool eff_neg ← when flipped then ¬ base_neg else base_neg
+        return ConstF32Info { is_zero ← is_zero, is_negative ← eff_neg and ¬ is_zero }
+    }
+    catch err {
+        let _ ? ← err
+        return null
+    }
+}
+
+fn classify_const_f32(body.Body decoded, signed node_id) → ConstF32Info ∪ none {
+    mut signed cur ← node_id
+    mut bool flipped ← false
+    mut set<signed> seen ← empty
+
+    for ∞ while cur ≽ 0 and cur ≺ decoded.nodes.length() {
+        if seen.has(cur) then return null
+
+        seen.add(cur)
+        let body.Node n ← decoded.nodes[cur]
+
+        if n.kind ≡ "Unary" and n.op ≡ "Neg" and n.children.length() ≡ 1 {
+            flipped ← ¬ flipped
+            cur ← n.children[0]
+            continue
+        }
+
+        if n.kind ≡ "Const" and n.op ≡ "Float" and n.ty ≡ "F32" {
+            return const_f32_info_from_bits(n.text, flipped)
+        }
+
+        return null
+    }
+
+    return null
+}
+
+fn check_const_f32_math_domain(StageContext ctx, string op, signed arg_id) → void ⇥ kir_locals.CodegenError {
+    let ConstF32Info ∪ none info_opt ← classify_const_f32(ctx.decoded, arg_id)
+
+    if info_opt ⊨ none then return
+
+    let ConstF32Info info ↤ info_opt
+
+    if op ≡ "Log" and (info.is_zero or info.is_negative) {
+        throw codegen_math_error("invalid", "const-domain-error", "program `§`, stage `§`: constant `f32` `Log` argument must be strictly positive (WGSL const-evaluation domain is x > 0)"(ctx.entry.program_name, ctx.entry.logical_name))
+    }
+
+    if op ≡ "Sqrt" and info.is_negative {
+        throw codegen_math_error("invalid", "const-domain-error", "program `§`, stage `§`: constant `f32` `Sqrt` argument must be non-negative (WGSL const-evaluation domain is x >= 0)"(ctx.entry.program_name, ctx.entry.logical_name))
+    }
+}
+
+fn check_const_f32_div(StageContext ctx, signed lhs_id, signed rhs_id) → void ⇥ kir_locals.CodegenError {
+    if classify_const_f32(ctx.decoded, lhs_id) ⊨ none then return
+
+    let ConstF32Info ∪ none rhs_info ← classify_const_f32(ctx.decoded, rhs_id)
+
+    if rhs_info ⊨ none then return
+
+    let ConstF32Info rhs_c ↤ rhs_info
+
+    if rhs_c.is_zero then throw codegen_error("unsupported", "wgsl_kir_op_refused", "const-div-by-zero", "program `§`, stage `§`: constant `f32` division by zero fails WGSL const-evaluation"(ctx.entry.program_name, ctx.entry.logical_name))
+}
+
+fn check_stage_arith_operands(StageContext ctx, body.Node node, kir_locals.TypedExpr lhs, kir_locals.TypedExpr rhs) → void ⇥ kir_locals.CodegenError {
+    if lhs.wgsl_ty ≢ rhs.wgsl_ty then return
+
+    if node.op ∈ ["Div", "Rem"] and lhs.wgsl_ty ≡ "u32" {
+        let kir_bounds.NodeBound rhs_nb ← ctx.report.nodes[node.children[1]]
+
+        if ¬ rhs_nb.proved or rhs_nb.lo ≺ 1 {
+            throw codegen_error("unsupported", "wgsl_kir_op_refused", "unproved-u32-divisor", "program `§`, stage `§`: unsigned `u32` `§` requires a proven strictly positive divisor"(ctx.entry.program_name, ctx.entry.logical_name, node.op))
+        }
+
+        return
+    }
+
+    if node.op ≡ "Div" and lhs.wgsl_ty ≡ "f32" {
+        check_const_f32_div(ctx, node.children[0], node.children[1])
+    }
+}
+
 fn emit_stage_math(StageContext ctx, kir_locals.BodyWriter w, body.Node node) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
     if node.op ∉ ["Sqrt", "Log"] then throw codegen_math_error("unsupported", "unsupported-math-op", "program `§`, stage `§`: KIR `Math` intrinsic `§` is unsupported on WGSL (only `f32` `Sqrt` and `Log` are lowered)"(w.entry.program_name, w.entry.logical_name, node.op))
 
@@ -140,6 +240,11 @@ fn emit_stage_math(StageContext ctx, kir_locals.BodyWriter w, body.Node node) �
     if node.children.length() ≢ 1 then throw codegen_math_error("invalid", "arity-mismatch", "program `§`, stage `§`: `Math(§)` requires 1 argument, got §"(w.entry.program_name, w.entry.logical_name, node.op, node.children.length()))
 
     let kir_locals.TypedExpr arg ← emit_stage_expr(ctx, w, node.children[0])
+
+    if arg.wgsl_ty ≡ "f32" {
+        check_const_f32_math_domain(ctx, node.op, node.children[0])
+    }
+
     return kir_math.emit_math_call(ctx.contract, node.op, [arg])
 }
 
@@ -169,6 +274,7 @@ fn emit_stage_binary(StageContext ctx, kir_locals.BodyWriter w, body.Node node, 
 
     if is_compare then return kir_expr.emit_compare_op(node.op, lhs, rhs)
 
+    check_stage_arith_operands(ctx, node, lhs, rhs)
     return kir_expr.emit_arith_op(node.op, lhs, rhs)
 }
 
@@ -747,4 +853,120 @@ test "emits proven narrow u32 to i32 Convert and refuses unproved or out-of-rang
     let StageError oor_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_cvt_oor", "k_cvt_oor", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, oor_body)))
     assert oor_err.issue ≡ "wgsl_kir_convert_refused"
     assert oor_err.shape ≡ "unsupported-convert"
+}
+
+fn sexp_const_u32(string val) → string {
+    return «(object ("Const" (object ("Int" (object ("ty" (string "U32")) ("value" (string "§")))))))»(val)
+}
+
+fn sexp_const_f32(string bits) → string {
+    return «(object ("Const" (object ("Float" (object ("ty" (string "F32")) ("value" (number §)))))))»(bits)
+}
+
+fn sexp_neg(string inner) → string {
+    return «(object ("Unary" (array (string "Neg") §)))»(inner)
+}
+
+fn sexp_arith(string op, string lhs, string rhs) → string {
+    return «(object ("Arith" (array (string "§") § §)))»(op, lhs, rhs)
+}
+
+fn sexp_math(string op, string arg) → string {
+    return «(object ("Math" (object ("args" (array §)) ("func" (string "§")))))»(arg, op)
+}
+
+fn sexp_store_zero(string param, string val_expr) → string {
+    return «(array (object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" §) ("param" (string "§")))))) ("value" §) ("width" (string "W1"))))) (string "Return"))»(sexp_const_u32("0"), param, val_expr)
+}
+
+fn sexp_load_tid(string param) → string {
+    return «(object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" (object ("ThreadId" (string "X")))) ("param" (string "§")))))) ("width" (string "W1")))))»(param)
+}
+
+test "gates u32 Div and Rem on proven strictly positive divisor" {
+    let string params_arr ← «(array § §)»(sexp_buf("b0", "Read", "U32"), sexp_buf("b1", "ReadWrite", "U32"))
+
+    # Proven positive constant divisors succeed and validate under naga
+    let StageOutput div_ok ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_u32_div_ok", "k_u32_div_ok", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_arith("Div", sexp_const_u32("42"), sexp_const_u32("6"))))))
+    assert div_ok.wgsl.contains("b1[0u] = (42u / 6u);")
+    validate_with_naga_if_present(div_ok.wgsl)
+
+    let StageOutput rem_ok ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_u32_rem_ok", "k_u32_rem_ok", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_arith("Rem", «(object ("ThreadId" (string "X")))», sexp_const_u32("10"))))))
+    assert rem_ok.wgsl.contains("b1[0u] = (lid.x % 10u);")
+    validate_with_naga_if_present(rem_ok.wgsl)
+
+    # Zero literal, unproved load, and zero-inclusive ThreadId divisors are refused
+    let StageError div_zero ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_u32_div0", "k_u32_div0", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_arith("Div", sexp_const_u32("5"), sexp_const_u32("0"))))))
+    assert div_zero.issue ≡ "wgsl_kir_op_refused"
+    assert div_zero.shape ≡ "unproved-u32-divisor"
+    assert div_zero.message.contains("Div")
+
+    let StageError rem_zero ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_u32_rem0", "k_u32_rem0", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_arith("Rem", sexp_const_u32("5"), sexp_const_u32("0"))))))
+    assert rem_zero.issue ≡ "wgsl_kir_op_refused"
+    assert rem_zero.shape ≡ "unproved-u32-divisor"
+    assert rem_zero.message.contains("Rem")
+
+    let StageError div_load ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_u32_div_ld", "k_u32_div_ld", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_arith("Div", sexp_const_u32("5"), sexp_load_tid("b0"))))))
+    assert div_load.issue ≡ "wgsl_kir_op_refused"
+    assert div_load.shape ≡ "unproved-u32-divisor"
+    assert div_load.message.contains("Div")
+
+    let StageError rem_load ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_u32_rem_ld", "k_u32_rem_ld", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_arith("Rem", sexp_const_u32("5"), sexp_load_tid("b0"))))))
+    assert rem_load.issue ≡ "wgsl_kir_op_refused"
+    assert rem_load.shape ≡ "unproved-u32-divisor"
+    assert rem_load.message.contains("Rem")
+
+    let StageError div_tid ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_u32_div_tid", "k_u32_div_tid", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_arith("Div", sexp_const_u32("5"), «(object ("ThreadId" (string "X")))»)))))
+    assert div_tid.issue ≡ "wgsl_kir_op_refused"
+    assert div_tid.shape ≡ "unproved-u32-divisor"
+}
+
+test "refuses constant f32 Div by zero and Math domain errors while admitting valid boundary cases" {
+    let string params_arr ← «(array § §)»(sexp_buf("b0", "Read", "F32"), sexp_buf("b1", "ReadWrite", "F32"))
+    let string pos_zero ← sexp_const_f32("0")
+    let string neg_zero ← sexp_const_f32("9223372036854775808")
+    let string pos_one ← sexp_const_f32("4607182418800017408")
+    let string neg_one ← sexp_const_f32("13830554455654793216")
+    let string pos_sub_zero ← sexp_const_f32("3931642474694443008")
+    let string neg_sub_zero ← sexp_const_f32("13155014511549218816")
+    let string neg_sub_tiny ← sexp_const_f32("13155014511549218817")
+
+    # Legal Sqrt(0.0), Sqrt(-0.0), Sqrt(-0.0 via Neg), Sqrt(subnormal rounding to -0.0), Sqrt(--1.0), and Log(1.0)
+    for from [pos_zero, neg_zero, sexp_neg(pos_zero), neg_sub_zero, sexp_neg(neg_one)] let ok_arg {
+        let StageOutput out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_sqrt_ok", "k_sqrt_ok", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_math("Sqrt", ok_arg)))))
+        assert out.wgsl.contains("sqrt(")
+        validate_with_naga_if_present(out.wgsl)
+    }
+
+    let StageOutput log_ok ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_log_ok", "k_log_ok", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_math("Log", pos_one)))))
+    assert log_ok.wgsl.contains("log(")
+    validate_with_naga_if_present(log_ok.wgsl)
+
+    # Illegal Sqrt(< 0)
+    for from [neg_one, sexp_neg(pos_one), neg_sub_tiny] let bad_sq {
+        let StageError err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_sqrt_bad", "k_sqrt_bad", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_math("Sqrt", bad_sq)))))
+        assert err.issue ≡ "wgsl_kir_math_refused"
+        assert err.shape ≡ "const-domain-error"
+    }
+
+    # Illegal Log(<= 0)
+    for from [pos_zero, neg_zero, neg_one, sexp_neg(pos_one), pos_sub_zero] let bad_lg {
+        let StageError err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_log_bad", "k_log_bad", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", sexp_math("Log", bad_lg)))))
+        assert err.issue ≡ "wgsl_kir_math_refused"
+        assert err.shape ≡ "const-domain-error"
+    }
+
+    # Illegal constant f32 division by +/-0.0
+    for from [sexp_arith("Div", pos_one, pos_zero), sexp_arith("Div", pos_one, neg_zero), sexp_arith("Div", sexp_neg(pos_one), pos_zero), sexp_arith("Div", pos_one, sexp_neg(pos_zero)), sexp_arith("Div", pos_one, pos_sub_zero)] let bad_div {
+        let StageError err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_fdiv_bad", "k_fdiv_bad", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", bad_div))))
+        assert err.issue ≡ "wgsl_kir_op_refused"
+        assert err.shape ≡ "const-div-by-zero"
+    }
+
+    # Runtime (non-constant) f32 Div, Log, and Sqrt remain admitted
+    let string rt_load ← sexp_load_tid("b0")
+    for from [sexp_arith("Div", rt_load, pos_zero), sexp_arith("Div", rt_load, rt_load), sexp_math("Log", rt_load), sexp_math("Sqrt", rt_load)] let rt_expr {
+        let StageOutput rt_out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_rt_ok", "k_rt_ok", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", rt_expr))))
+        validate_with_naga_if_present(rt_out.wgsl)
+    }
 }
