@@ -15,7 +15,7 @@ use radix_mir::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-const fn scalar_fits_i64(scalar: ScalarType, val: i64) -> bool {
+pub(crate) const fn scalar_fits_i64(scalar: ScalarType, val: i64) -> bool {
     match scalar {
         ScalarType::I32 => val >= i32::MIN as i64 && val <= i32::MAX as i64,
         ScalarType::U32 => val >= 0 && val <= u32::MAX as i64,
@@ -25,7 +25,7 @@ const fn scalar_fits_i64(scalar: ScalarType, val: i64) -> bool {
     }
 }
 
-const fn u64_fits_scalar(scalar: ScalarType, val: u64) -> bool {
+pub(crate) const fn u64_fits_scalar(scalar: ScalarType, val: u64) -> bool {
     match scalar {
         ScalarType::I32 => val <= i32::MAX as u64,
         ScalarType::U32 => val <= u32::MAX as u64,
@@ -45,7 +45,7 @@ const fn is_term_scalar_only(term: &MirDeviceFactorTerm) -> bool {
     )
 }
 
-pub(super) fn is_statically_proven_overflow_free(source: &SpaceOptPrepSource) -> bool {
+pub(crate) fn is_statically_proven_overflow_free(source: &SpaceOptPrepSource) -> bool {
     match source {
         SpaceOptPrepSource::FromMirPlan { plan, .. } => {
             plan.constant.terms.iter().all(is_term_scalar_only)
@@ -85,12 +85,32 @@ pub(super) fn validate_workgroup_geometry(
     track_overflow: bool,
     target: &Target,
 ) -> Result<(u32, u32, u32), SpaceOptDenseError> {
-    if config.max_workgroups == 0 {
+    validate_workgroup_geometry_params(
+        config.workgroup_x_override,
+        config.max_workgroups,
+        capacity,
+        acc_scalar,
+        track_overflow,
+        0,
+        target,
+    )
+}
+
+pub(crate) fn validate_workgroup_geometry_params(
+    workgroup_x_override: Option<u32>,
+    max_workgroups: u32,
+    work_items: u64,
+    acc_scalar: ScalarType,
+    track_overflow: bool,
+    extra_shared_bytes_per_lane: u64,
+    target: &Target,
+) -> Result<(u32, u32, u32), SpaceOptDenseError> {
+    if max_workgroups == 0 {
         return Err(SpaceOptDenseError::InvalidWorkgroups(
             "max_workgroups must be at least 1",
         ));
     }
-    let wg_x = match config.workgroup_x_override {
+    let wg_x = match workgroup_x_override {
         Some(wg) => wg,
         None => match target.kind {
             TargetKind::Cranelift => 1,
@@ -111,7 +131,12 @@ pub(super) fn validate_workgroup_geometry(
     }
     if wg_x > 1 {
         let ovf_bytes = if track_overflow { 4u64 } else { 0u64 };
-        let per_lane = 4u64 + u64::from(acc_scalar.size_bytes()) + 8u64 + ovf_bytes;
+        let per_lane = 4u64
+            .checked_add(u64::from(acc_scalar.size_bytes()))
+            .and_then(|v| v.checked_add(8))
+            .and_then(|v| v.checked_add(ovf_bytes))
+            .and_then(|v| v.checked_add(extra_shared_bytes_per_lane))
+            .ok_or(SpaceOptDenseError::CapacityOverflow)?;
         let shared_bytes = u64::from(wg_x)
             .checked_mul(per_lane)
             .ok_or(SpaceOptDenseError::CapacityOverflow)?;
@@ -122,8 +147,8 @@ pub(super) fn validate_workgroup_geometry(
         }
     }
 
-    let raw_groups = capacity.div_ceil(u64::from(wg_x));
-    let cap_limit = u64::from(config.max_workgroups)
+    let raw_groups = work_items.div_ceil(u64::from(wg_x));
+    let cap_limit = u64::from(max_workgroups)
         .min(u64::from(target.fill.grid_partial_cap))
         .min(target.max_grid[0])
         .max(1);
@@ -136,7 +161,7 @@ pub(super) fn validate_workgroup_geometry(
         ));
     }
 
-    let chunk = capacity.div_ceil(u64::from(workgroups));
+    let chunk = work_items.div_ceil(u64::from(workgroups));
     if u64::from(workgroups)
         .checked_mul(chunk)
         .and_then(|end| end.checked_add(u64::from(wg_x)))
@@ -163,18 +188,49 @@ pub(super) fn validate_output_contract(
     proven_score_range: MirDeviceIntRange,
     proven_overflow_free: bool,
 ) -> Result<(), SpaceOptDenseError> {
-    if config.output_name.is_empty() {
+    validate_output_contract_fields(
+        &config.output_name,
+        config.output_elem,
+        config.output_policy,
+        config.arg_coords,
+        config.result_presence_name.as_deref(),
+        config.fallback,
+        capacity,
+        extents,
+        op,
+        binding,
+        proven_score_range,
+        proven_overflow_free,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn validate_output_contract_fields(
+    output_name: &str,
+    output_elem: ScalarType,
+    output_policy: StorePolicy,
+    arg_coords: ArgCoords,
+    result_presence_name: Option<&str>,
+    fallback: Option<i64>,
+    capacity: u64,
+    extents: &[u64],
+    op: MirDeviceSpaceExtremumOp,
+    binding: MirDeviceOutputBinding,
+    proven_score_range: MirDeviceIntRange,
+    proven_overflow_free: bool,
+) -> Result<(), SpaceOptDenseError> {
+    if output_name.is_empty() {
         return Err(SpaceOptDenseError::NameCollision(
             "output_name cannot be empty",
         ));
     }
-    if let Some(presence) = &config.result_presence_name {
+    if let Some(presence) = result_presence_name {
         if presence.is_empty() {
             return Err(SpaceOptDenseError::NameCollision(
                 "result_presence_name cannot be empty",
             ));
         }
-        if presence == &config.output_name {
+        if presence == output_name {
             return Err(SpaceOptDenseError::NameCollision(
                 "result_presence_name collides with output_name",
             ));
@@ -189,18 +245,18 @@ pub(super) fn validate_output_contract(
                 has_fallback,
             },
         ) => {
-            if config.arg_coords != ArgCoords::Flat {
+            if arg_coords != ArgCoords::Flat {
                 return Err(SpaceOptDenseError::InvalidOutputBinding(
                     "scalar Min/Max requires ArgCoords::Flat",
                 ));
             }
-            if config.output_elem != width_to_scalar(output_width) {
+            if output_elem != width_to_scalar(output_width) {
                 return Err(SpaceOptDenseError::InvalidOutputBinding(
                     "output_elem does not match plan ScalarScore output_width",
                 ));
             }
             if proven_overflow_free
-                && config.output_policy == StorePolicy::Plain
+                && output_policy == StorePolicy::Plain
                 && !output_width.fits_range(proven_score_range)
             {
                 return Err(SpaceOptDenseError::InvalidOutputBinding(
@@ -208,23 +264,23 @@ pub(super) fn validate_output_contract(
                 ));
             }
             if has_fallback {
-                let Some(fb) = config.fallback else {
+                let Some(fb) = fallback else {
                     return Err(SpaceOptDenseError::InvalidOutputBinding(
                         "plan specifies has_fallback = true but config.fallback is None",
                     ));
                 };
-                if !scalar_fits_i64(config.output_elem, fb) {
+                if !scalar_fits_i64(output_elem, fb) {
                     return Err(SpaceOptDenseError::InvalidOutputBinding(
                         "fallback literal does not fit output_elem",
                     ));
                 }
             } else {
-                if config.fallback.is_some() {
+                if fallback.is_some() {
                     return Err(SpaceOptDenseError::InvalidOutputBinding(
                         "config.fallback provided when plan specifies has_fallback = false",
                     ));
                 }
-                if config.result_presence_name.is_none() {
+                if result_presence_name.is_none() {
                     return Err(SpaceOptDenseError::InvalidOutputBinding(
                         "result_presence_name is required when scalar Min/Max has no fallback",
                     ));
@@ -240,28 +296,28 @@ pub(super) fn validate_output_contract(
                     "ArgPointCoordinates rank does not match ordered_extents.len()",
                 ));
             }
-            if config.fallback.is_some() {
+            if fallback.is_some() {
                 return Err(SpaceOptDenseError::InvalidOutputBinding(
                     "ArgMin/ArgMax cannot carry a scalar score fallback",
                 ));
             }
-            if config.result_presence_name.is_none() {
+            if result_presence_name.is_none() {
                 return Err(SpaceOptDenseError::InvalidOutputBinding(
                     "result_presence_name is required for ArgMin/ArgMax",
                 ));
             }
             if !matches!(
-                config.output_elem,
+                output_elem,
                 ScalarType::I32 | ScalarType::U32 | ScalarType::I64 | ScalarType::U64
             ) {
                 return Err(SpaceOptDenseError::InvalidOutputBinding(
                     "ArgMin/ArgMax output_elem must be a 32- or 64-bit integer",
                 ));
             }
-            match config.arg_coords {
+            match arg_coords {
                 ArgCoords::Flat => {
-                    if config.output_policy == StorePolicy::Plain
-                        && !u64_fits_scalar(config.output_elem, capacity - 1)
+                    if output_policy == StorePolicy::Plain
+                        && !u64_fits_scalar(output_elem, capacity - 1)
                     {
                         return Err(SpaceOptDenseError::InvalidOutputBinding(
                             "flat capacity - 1 exceeds ArgMin/ArgMax output_elem under Plain policy",
@@ -274,9 +330,9 @@ pub(super) fn validate_output_contract(
                             "ArgCoords::RowMajor rank does not match plan rank",
                         ));
                     }
-                    if config.output_policy == StorePolicy::Plain {
+                    if output_policy == StorePolicy::Plain {
                         for &ext in extents {
-                            if !u64_fits_scalar(config.output_elem, ext - 1) {
+                            if !u64_fits_scalar(output_elem, ext - 1) {
                                 return Err(SpaceOptDenseError::InvalidOutputBinding(
                                     "axis extent - 1 exceeds ArgMin/ArgMax output_elem under Plain policy",
                                 ));
@@ -418,7 +474,7 @@ impl ScopeEnv {
     }
 }
 
-pub(super) fn validate_membership(
+pub(crate) fn validate_membership(
     membership: &SpaceOptDenseMembership,
     rank: usize,
     scratch_names: &BTreeSet<&str>,
@@ -674,7 +730,7 @@ fn block_contains_barrier(block: &[Stmt]) -> bool {
     block.iter().any(stmt_contains_barrier)
 }
 
-pub(super) fn has_fault_before_barrier(block: &[Stmt]) -> bool {
+pub(crate) fn has_fault_before_barrier(block: &[Stmt]) -> bool {
     let Some(last_barrier_idx) = block.iter().rposition(stmt_contains_barrier) else {
         return false;
     };

@@ -23,6 +23,14 @@ mod validate;
 pub use emit::{
     SpaceOptDenseCombineSpec, build_combine_stage, decode_row_major_coords, is_better_candidate,
 };
+pub(crate) use emit::{
+    bind_membership_captures, emit_workgroup_reduce_with_scored, eval_membership,
+    gather_factored_score,
+};
+pub(crate) use validate::{
+    has_fault_before_barrier, is_statically_proven_overflow_free, validate_membership,
+    validate_output_contract_fields, validate_workgroup_geometry_params,
+};
 
 use emit::emit_partials_stage;
 use radix_kir::build::ProgramBuilder;
@@ -33,8 +41,7 @@ use radix_mir::{MirDeviceIntWidth, MirDeviceMembership, MirDeviceTieBreak};
 use std::collections::BTreeSet;
 use std::fmt;
 use validate::{
-    has_fault_before_barrier, is_statically_proven_overflow_free, validate_capacity,
-    validate_membership, validate_names_and_captures, validate_output_contract,
+    validate_capacity, validate_names_and_captures, validate_output_contract,
     validate_workgroup_geometry,
 };
 
@@ -364,7 +371,7 @@ pub struct SpaceOptDenseSummary {
     pub partial_layout: SpaceOptPartialScratchLayout,
 }
 
-pub(super) const fn width_to_scalar(width: MirDeviceIntWidth) -> ScalarType {
+pub(crate) const fn width_to_scalar(width: MirDeviceIntWidth) -> ScalarType {
     match width {
         MirDeviceIntWidth::I32 => ScalarType::I32,
         MirDeviceIntWidth::I64 => ScalarType::I64,
@@ -519,6 +526,8 @@ pub fn build_dense_space_fold(
         result_presence_name: config.result_presence_name.as_deref(),
         fallback: config.fallback,
         combine_wg,
+        incumbent_out: None,
+        scored_count_out: None,
     };
     let combine_stage = build_combine_stage(&combine_spec)?;
 
