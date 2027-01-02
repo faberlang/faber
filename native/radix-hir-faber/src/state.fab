@@ -650,6 +650,10 @@ class RenderState {
         return hir_raw ∈ self.lane_protected_exprs
     }
 
+    fn clear_trivia_cache() → void {
+        self.cached_trivia ← null
+    }
+
     fn trivia_index_or_build(pres.HirPresentation presentation) → trivia_mod.TriviaIndex {
         let trivia_mod.TriviaIndex ∪ none existing ← self.cached_trivia
 
