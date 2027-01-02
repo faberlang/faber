@@ -45,7 +45,7 @@ const fn is_term_scalar_only(term: &MirDeviceFactorTerm) -> bool {
     )
 }
 
-pub(crate) fn is_statically_proven_overflow_free(source: &SpaceOptPrepSource) -> bool {
+pub fn is_statically_proven_overflow_free(source: &SpaceOptPrepSource) -> bool {
     match source {
         SpaceOptPrepSource::FromMirPlan { plan, .. } => {
             plan.constant.terms.iter().all(is_term_scalar_only)
@@ -96,7 +96,7 @@ pub(super) fn validate_workgroup_geometry(
     )
 }
 
-pub(crate) fn validate_workgroup_geometry_params(
+pub fn validate_workgroup_geometry_params(
     workgroup_x_override: Option<u32>,
     max_workgroups: u32,
     work_items: u64,
@@ -205,7 +205,7 @@ pub(super) fn validate_output_contract(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn validate_output_contract_fields(
+pub fn validate_output_contract_fields(
     output_name: &str,
     output_elem: ScalarType,
     output_policy: StorePolicy,
@@ -730,7 +730,7 @@ fn block_contains_barrier(block: &[Stmt]) -> bool {
     block.iter().any(stmt_contains_barrier)
 }
 
-pub(crate) fn has_fault_before_barrier(block: &[Stmt]) -> bool {
+pub fn has_fault_before_barrier(block: &[Stmt]) -> bool {
     let Some(last_barrier_idx) = block.iter().rposition(stmt_contains_barrier) else {
         return false;
     };

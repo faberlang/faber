@@ -10,7 +10,7 @@ use crate::space_opt_dense::{
 };
 use crate::space_opt_prep::SpaceOptPrepLayout;
 use radix_kir::build::expr::{
-    add, and, convert, div, eq, ge, group_x, gt, lit_int, lit_u32, lit_u64, lt, mul, ne, rem,
+    add, and, convert, div, eq, ge, group_x, gt, lit_int, lit_u32, lit_u64, lt, mul, ne, or, rem,
     scratch_at, select, thread_x,
 };
 use radix_kir::build::{BufferRef, KernelBuilder, Local};
@@ -200,7 +200,10 @@ pub(super) fn emit_suffix_partials_stage(
                 let orig_prefix_id = as_u64(k, raw_prefix_id, config.id_scalar);
 
                 k.if_else(
-                    ge(orig_prefix_id.clone(), lit_u64(prefix_count)),
+                    or(
+                        lt(orig_prefix_id.clone(), lit_u64(0)),
+                        ge(orig_prefix_id.clone(), lit_u64(prefix_count)),
+                    ),
                     |ovf_k| {
                         ovf_k.assign(lane_overflow, lit_u32(1));
                     },

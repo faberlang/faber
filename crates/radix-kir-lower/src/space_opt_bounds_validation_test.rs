@@ -10,6 +10,7 @@ use crate::space_opt_prep::{
     SpaceOptRowResidual, build_factor_prep_stage,
 };
 use radix_kir::{ScalarType, Target};
+use radix_kir_oracle::{Buffer, Memory, Value, run as run_oracle};
 use radix_mir::{
     MirDeviceAxisDomain, MirDeviceConstantFactor, MirDeviceFactorCapture,
     MirDeviceFactorCaptureKind, MirDeviceFactorSlice, MirDeviceFactorTerm, MirDeviceIntRange,
@@ -496,4 +497,64 @@ fn space_opt_6_4_external_prep_layout_composition_validates_and_rejects_tampered
             SpaceOptPrepError::InvalidSliceLayout(_)
         ))
     ));
+}
+
+#[test]
+fn space_opt_6_4_buffer_incumbent_matches_scalar_incumbent() {
+    let clif_target = Target::cranelift();
+    let metal_target = Target::metal();
+    let plan = extended_dials_plan(MirDeviceIntWidth::I64);
+    let mut cfg = build_cfg(plan.clone(), 1, 4, 4096, true);
+    cfg.bounds_output_name = Some("prefix_bounds".to_owned());
+    cfg.incumbent_buffers = Some(("inc_valid_buf".to_owned(), "inc_score_buf".to_owned()));
+
+    let (clif_prog, clif_layout) = build_prefix_bounds_program(&cfg, &clif_target).expect("clif");
+    let (metal_prog, _) = build_prefix_bounds_program(&cfg, &metal_target).expect("metal");
+    assert_eq!(metal_prog.stages.len(), clif_prog.stages.len());
+
+    let mut mem = Memory::new()
+        .with_buffer("survivor_flags", Buffer::zeroed(ScalarType::U32, 4))
+        .with_buffer("prefix_bounds", Buffer::zeroed(ScalarType::I64, 4))
+        .with_buffer("inc_valid_buf", Buffer::from_u32(&[1]))
+        .with_buffer(
+            "inc_score_buf",
+            Buffer::from_bytes(ScalarType::I64, 10i64.to_le_bytes().to_vec()),
+        )
+        .with_scalar("prefix_offset", Value::Int(0));
+    let exec = run_oracle(&clif_prog, &mut mem).expect("oracle run");
+    assert_eq!(exec.fault, None);
+    let got_bounds: Vec<i64> = mem.buffers["prefix_bounds"]
+        .bytes()
+        .chunks_exact(8)
+        .map(|c| i64::from_le_bytes(c.try_into().expect("8 bytes")))
+        .collect();
+    let expected_flags: Vec<u32> = got_bounds
+        .iter()
+        .map(|&bound| u32::from(bound <= 10))
+        .collect();
+    assert_eq!(
+        mem.buffers["survivor_flags"].u32s(),
+        expected_flags.as_slice()
+    );
+    assert_eq!(clif_layout.total_prefixes, 4);
+
+    // Confirm identical results against the scalar-param incumbent path.
+    let scalar_cfg = build_cfg(plan, 1, 4, 4096, true);
+    let (scalar_prog, _) = build_prefix_bounds_program(&scalar_cfg, &clif_target).expect("scalar");
+    let mut scalar_mem = Memory::new()
+        .with_buffer("survivor_flags", Buffer::zeroed(ScalarType::U32, 4))
+        .with_buffer("prefix_bounds", Buffer::zeroed(ScalarType::I64, 4))
+        .with_scalar("prefix_offset", Value::Int(0))
+        .with_scalar("incumbent_valid", Value::Int(1))
+        .with_scalar("incumbent_score", Value::Int(10));
+    let scalar_exec = run_oracle(&scalar_prog, &mut scalar_mem).expect("scalar oracle");
+    assert_eq!(scalar_exec.fault, None);
+    assert_eq!(
+        mem.buffers["survivor_flags"].u32s(),
+        scalar_mem.buffers["survivor_flags"].u32s()
+    );
+
+    let mut dup_cfg = cfg;
+    dup_cfg.incumbent_buffers = Some(("survivor_flags".to_owned(), "inc_score_buf".to_owned()));
+    assert!(build_prefix_bounds_program(&dup_cfg, &clif_target).is_err());
 }
