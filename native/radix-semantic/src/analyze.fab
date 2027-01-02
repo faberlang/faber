@@ -35,6 +35,7 @@ import from "radix-diagnostics:span" let span_mod
 import from "radix-diagnostics:diagnostic"
 import from "radix-locale:pack" let pk
 import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { ExprId as SynExprId, StmtId as SynStmtId, DeclId as SynDeclId }
 import from "radix-syntax:ast"
 import from "radix-types:ids"
 import from "radix-types:table"
@@ -242,6 +243,14 @@ class ComplexityCounts {
     mut u32 logical
     mut u32 handlers
     mut u32 closures
+}
+
+class LowerBodiesOutput {
+    let hir.HirModule module
+    let list<sem_stmt.LoweredLoop> loops
+    let list<sem_stmt.LoweredMatch> matches
+    let list<sem_stmt.LoweredSwitch> switches
+    let ast.BlockStmt ∪ none entry_block
 }
 
 # Internal mutable state across semantic passes in one analyze() run.
@@ -618,21 +627,48 @@ fn attach_body_to_item(mut hir.HirModule hmod, ids.DefId owner_def_id, hir.HirBl
     }
 }
 
-fn lower_single_pending_body(ast.AstStore ast_store, symbol.Interner interner, resolve.ResolveOutput resolved, hir.HirModule hmod, sem_decl.PendingBody pb, mut sem_stmt.StmtLowerState st, mut PassState ps) → hir.HirModule {
-    let ast.BlockStmt ∪ none blk ← pb.block
+fn bind_params_into_lower_scope(list<sem_decl.LoweredParamMeta> params, mut scope.ScopeTable scopes) → void {
+    for from params let pm {
+        do {
+            let _ ? ← scope.scope_table_bind_decl(mut scopes, pm.def_id, pm.name, scope.sym_param(), scope.vis_private(), [], false, pm.span)
+        }
+        catch err {
+            let _ ? ← err
+        }
+    }
+}
 
-    if blk ⊨ none then return hmod
+fn extract_entry_block(ast.AstStore ast_store, SynStmtId ∪ none entry_stmt_id) → ast.BlockStmt ∪ none {
+    if entry_stmt_id ⊨ none then return null
 
-    let ids.DefId owner_def ← ids.def_id_new(pb.owner_def_id.unit, pb.owner_def_id.raw)
-    let string body_kind ← pb.body_kind
+    let ast.StmtNode ∪ none node ← ast_stmt_opt(ast_store, entry_stmt_id)
+
+    if node ⊨ none then return null
+
+    match node.kind {
+        case EntryStmt let ?, body, ?, ? {
+            match body {
+                case BodyBlock let blk then return blk
+                case BodyThen let sid then return ast.block_stmt_new([sid], [], null, node.span)
+            }
+        }
+        default then return null
+    }
+}
+
+fn lower_block_for_owner(ast.AstStore ast_store, symbol.Interner interner, resolve.ResolveOutput resolved, hir.HirModule hmod, ids.DefId owner_def, string body_kind, list<sem_decl.LoweredParamMeta> params, ast.BlockStmt blk, mut sem_stmt.StmtLowerState st, mut PassState ps) → hir.HirModule {
+    let ids.DefId owner_copy ← ids.def_id_new(owner_def.unit, owner_def.raw)
     mut expr.LowerContext bctx ← expr.lower_context_new(ast_store, interner, resolved, owner_def, ps.file_path, ps.options.keep_authored_constants)
     bctx.module ← hmod
     bctx.scopes ← resolved.scopes
-    bctx.fn_depth ↑
     let scope.ScopeKind fn_scope ← scope.scope_function()
+    let scope.ScopeId ? ← scope.scope_table_enter(mut bctx.scopes, fn_scope)
+    bind_params_into_lower_scope(params, mut bctx.scopes)
+    bctx.fn_depth ↑
     let ast.BlockStmt blk_owned ← ast.block_stmt_new(blk.statements, blk.end_trivia, blk.opener_comment, blk.span)
     let hir.HirBlockId entry_blk ← sem_stmt.lower_block(mut bctx, mut st, blk_owned, fn_scope)
     bctx.fn_depth ↓
+    scope.scope_table_exit(mut bctx.scopes)
     mut hir.HirModule out_mod ← bctx.module
     let list<diagnostic.Diagnostic> bdiags ← diagnostic.bag_items(bctx.diagnostics)
     let list<expr.AuthoredConstant> acs ← bctx.authored_constants
@@ -650,27 +686,578 @@ fn lower_single_pending_body(ast.AstStore ast_store, symbol.Interner interner, r
     if body_kind ≡ "entry" {
         hir.module_set_entry(mut out_mod, entry_blk, false, null) ⊥ pass
     } else {
-        attach_body_to_item(mut out_mod, owner_def, entry_blk)
+        attach_body_to_item(mut out_mod, owner_copy, entry_blk)
     }
 
     return out_mod
 }
 
-fn lower_pending_bodies(ast.AstStore ast_store, symbol.Interner interner, resolve.ResolveOutput resolved, sem_decl.LowerDeclOutput decl_out, mut PassState ps) → hir.HirModule {
-    mut hir.HirModule hmod ← decl_out.module
+fn lower_single_pending_body(ast.AstStore ast_store, symbol.Interner interner, resolve.ResolveOutput resolved, hir.HirModule hmod, sem_decl.PendingBody pb, mut sem_stmt.StmtLowerState st, mut PassState ps) → hir.HirModule {
+    let ast.BlockStmt ∪ none blk ← pb.block
+
+    if blk ⊨ none then return hmod
+
+    let ids.DefId owner_def ← ids.def_id_new(pb.owner_def_id.unit, pb.owner_def_id.raw)
+    return lower_block_for_owner(ast_store, interner, resolved, hmod, owner_def, pb.body_kind, pb.params, blk, mut st, mut ps)
+}
+
+fn bump_def_raw(u32 best, u32 candidate) → u32 {
+    if candidate ≻ best and candidate ≺ ids.CLOSURE_LIFT_DEF_ID_BASE then return candidate
+
+    return best
+}
+
+fn max_decl_synthetic_def_raw(list<sem_decl.LoweredDeclRecord> items, u32 initial) → u32 {
+    mut u32 best ← initial
+
+    for from items let rec {
+        best ← bump_def_raw(best, rec.def_id.raw)
+
+        for from rec.params let p {
+            best ← bump_def_raw(best, p.def_id.raw)
+        }
+
+        for from rec.fields let f {
+            best ← bump_def_raw(best, f.def_id.raw)
+        }
+    }
+
+    return best + 1
+}
+
+fn lower_pending_bodies(ast.AstStore ast_store, symbol.Interner interner, resolve.ResolveOutput resolved, sem_decl.LowerDeclOutput decl_out, mut PassState ps) → LowerBodiesOutput {
+    mut hir.HirModule hmod ← copy decl_out.module
+    let u32 bumped ← max_decl_synthetic_def_raw(decl_out.items, hmod.next_synthetic_def_raw)
+
+    if bumped ≻ hmod.next_synthetic_def_raw {
+        hmod.next_synthetic_def_raw ← bumped
+    }
+
     mut sem_stmt.StmtLowerState st ← sem_stmt.stmt_lower_state_new()
 
     for from decl_out.pending_bodies let pb {
         hmod ← lower_single_pending_body(ast_store, interner, resolved, hmod, pb, mut st, mut ps)
     }
 
+    let ast.BlockStmt ∪ none entry_blk ← extract_entry_block(ast_store, decl_out.explicit_entry_stmt)
+
+    if entry_blk ⊭ none {
+        let ids.DefId entry_def ← ids.def_id_new(ps.unit, 999999)
+        hmod ← lower_block_for_owner(ast_store, interner, resolved, hmod, entry_def, "entry", [], entry_blk, mut st, mut ps)
+    }
+
     mark_pass(mut ps, "lower_bodies")
-    return hmod
+    return LowerBodiesOutput { module ← hmod, loops ← st.loops, matches ← st.matches, switches ← st.switches, entry_block ← entry_blk }
+}
+
+# =========================================================================
+# Shared expression/type resolution helpers (used across Passes 9a-9k)
+# =========================================================================
+
+fn ast_expr_opt(ast.AstStore ast_store, SynExprId expr_id) → ast.ExprNode ∪ none {
+    return ast_store.expr(expr_id) ⊥ null
+}
+
+fn ast_stmt_opt(ast.AstStore ast_store, SynStmtId st_id) → ast.StmtNode ∪ none {
+    return ast_store.stmt(st_id) ⊥ null
+}
+
+fn ast_decl_opt(ast.AstStore ast_store, SynDeclId decl_id) → ast.DeclNode ∪ none {
+    return ast_store.decl(decl_id) ⊥ null
+}
+
+fn parse_u32_simple(string text) → u32 ∪ none {
+    if text ≡ "" then return null
+
+    let list<b8> raw ↤ text
+    mut u32 acc ← 0
+
+    for exclusive raw.length() let i {
+        let u8 b ↤ raw[sidx(i)]
+
+        if b ≺ 48 or b ≻ 57 then return null
+
+        let u32 digit ↤ (b - 48) ⊥ 0
+        acc ← acc * 10 + digit
+    }
+
+    return acc
+}
+
+fn type_structural_key(table.TypeTable types, ids.TypeId ty) → string {
+    do {
+        let table.TypeForm form ← table.table_get(types, ty)
+        return table.structural_key(form)
+    }
+    catch err {
+        let _ ? ← err
+        return ""
+    }
+}
+
+fn key_after(string text, string prefix) → string ∪ none {
+    if ¬ text.starts_with(prefix) then return null
+
+    return text.slice(prefix.length(), text.length()) ⊥ ""
+}
+
+fn parse_first_u32_field(string rest) → u32 ∪ none {
+    let signed ∪ none colon ← rest.find(":")
+    let string head ← when colon ⊨ none then rest else (rest.slice(0, colon) ⊥ "")
+    return parse_u32_simple(head)
+}
+
+fn parse_second_u32_field(string rest) → u32 ∪ none {
+    let signed ∪ none colon ← rest.find(":")
+
+    if colon ⊨ none then return null
+
+    let string tail ← rest.slice(colon + 1, rest.length()) ⊥ ""
+    return parse_first_u32_field(tail)
+}
+
+fn struct_def_raw_of_type(table.TypeTable types, ids.TypeId ty) → u32 ∪ none {
+    let string key ← type_structural_key(types, ty)
+    let string ∪ none ns_rest ← key_after(key, "NS:")
+
+    if ns_rest ⊭ none then return parse_first_u32_field(ns_rest)
+
+    let string ∪ none ref_rest ← key_after(key, "REF:")
+
+    if ref_rest ⊭ none {
+        let u32 ∪ none inner_raw ← parse_second_u32_field(ref_rest)
+
+        if inner_raw ⊭ none then return struct_def_raw_of_type(types, ids.type_id_new(types.unit, inner_raw))
+    }
+
+    return null
+}
+
+fn array_elem_type_of(table.TypeTable types, ids.TypeId ty) → ids.TypeId ∪ none {
+    let string key ← type_structural_key(types, ty)
+    let string ∪ none ar_rest ← key_after(key, "AR:")
+
+    if ar_rest ⊭ none {
+        let u32 ∪ none elem ← parse_first_u32_field(ar_rest)
+
+        if elem ⊭ none then return ids.type_id_new(types.unit, elem)
+    }
+
+    let string ∪ none ba_rest ← key_after(key, "BA:")
+
+    if ba_rest ⊭ none {
+        let u32 ∪ none elem ← parse_first_u32_field(ba_rest)
+
+        if elem ⊭ none then return ids.type_id_new(types.unit, elem)
+    }
+
+    let string ∪ none ra_rest ← key_after(key, "RA:")
+
+    if ra_rest ⊭ none {
+        let u32 ∪ none elem ← parse_first_u32_field(ra_rest)
+
+        if elem ⊭ none then return ids.type_id_new(types.unit, elem)
+    }
+
+    let string ∪ none te_rest ← key_after(key, "TE:")
+
+    if te_rest ⊭ none {
+        let u32 ∪ none elem ← parse_first_u32_field(te_rest)
+
+        if elem ⊭ none then return ids.type_id_new(types.unit, elem)
+    }
+
+    let string ∪ none ve_rest ← key_after(key, "VE:")
+
+    if ve_rest ⊭ none {
+        let u32 ∪ none elem ← parse_first_u32_field(ve_rest)
+
+        if elem ⊭ none then return ids.type_id_new(types.unit, elem)
+    }
+
+    let string ∪ none mx_rest ← key_after(key, "MX:")
+
+    if mx_rest ⊭ none {
+        let u32 ∪ none elem ← parse_first_u32_field(mx_rest)
+
+        if elem ⊭ none then return ids.type_id_new(types.unit, elem)
+    }
+
+    return null
+}
+
+fn type_is_tuple(table.TypeTable types, ids.TypeId ty) → bool {
+    return type_structural_key(types, ty).starts_with("TU:")
+}
+
+fn type_has_nullable_elem(table.TypeTable types, ids.TypeId ty) → bool {
+    let ids.TypeId ∪ none elem ← array_elem_type_of(types, ty)
+
+    if elem ⊨ none then return false
+
+    return origins.nullable_inner(types, elem) ⊭ none
+}
+
+fn type_is_nullable_or_contains_nullable(table.TypeTable types, ids.TypeId ty) → bool {
+    if origins.nullable_inner(types, ty) ⊭ none then return true
+
+    return type_has_nullable_elem(types, ty)
+}
+
+fn literal_primitive_type(table.TypeTable types, hir.HirLiteral lit) → ids.TypeId {
+    match lit {
+        case hir.HirLiteral.Int let ? then return table.table_primitive(types, table.Primitive.Int)
+        case hir.HirLiteral.IntText let ?, ? then return table.table_primitive(types, table.Primitive.Int)
+        case hir.HirLiteral.BigInt let ? then return table.table_primitive(types, table.Primitive.Int)
+        case hir.HirLiteral.Float let ? then return table.table_primitive(types, table.Primitive.Float)
+        case hir.HirLiteral.FloatText let ?, ? then return table.table_primitive(types, table.Primitive.Float)
+        case hir.HirLiteral.Infinity then return table.table_primitive(types, table.Primitive.Float)
+        case hir.HirLiteral.NaN then return table.table_primitive(types, table.Primitive.Float)
+        case hir.HirLiteral.StringLit let ? then return table.table_primitive(types, table.Primitive.String)
+        case hir.HirLiteral.AsciiLit let ? then return table.table_primitive(types, table.Primitive.Ascii)
+        case hir.HirLiteral.BytesLit let ? then return table.table_primitive(types, table.Primitive.Bytes)
+        case hir.HirLiteral.BoolLit let ? then return table.table_primitive(types, table.Primitive.Bool)
+        case hir.HirLiteral.NullLit then return table.table_primitive(types, table.Primitive.None)
+    }
+}
+
+fn binop_is_bool_result(hir.HirBinOp op) → bool {
+    match op {
+        case hir.HirBinOp.Eq then return true
+        case hir.HirBinOp.NotEq then return true
+        case hir.HirBinOp.ApproxEq then return true
+        case hir.HirBinOp.ApproxNotEq then return true
+        case hir.HirBinOp.FuzzyEq then return true
+        case hir.HirBinOp.FuzzyNotEq then return true
+        case hir.HirBinOp.StrictEq then return true
+        case hir.HirBinOp.StrictNotEq then return true
+        case hir.HirBinOp.Lt then return true
+        case hir.HirBinOp.Gt then return true
+        case hir.HirBinOp.LtEq then return true
+        case hir.HirBinOp.GtEq then return true
+        case hir.HirBinOp.And then return true
+        case hir.HirBinOp.Or then return true
+        case hir.HirBinOp.Is then return true
+        case hir.HirBinOp.IsNot then return true
+        case hir.HirBinOp.InRange then return true
+        case hir.HirBinOp.NotInRange then return true
+        case hir.HirBinOp.Contains then return true
+        case hir.HirBinOp.NotContains then return true
+        default then return false
+    }
+}
+
+fn add_decl_def_types(sem_decl.LoweredDeclRecord rec, mut map<u32, ids.TypeId> env) → void {
+    if rec.target_ty ⊭ none {
+        env[rec.def_id.raw] ← rec.target_ty
+    }
+
+    for from rec.params let p {
+        if p.ty ⊭ none then env[p.def_id.raw] ← p.ty
+    }
+
+    for from rec.fields let f {
+        env[f.def_id.raw] ← f.ty
+    }
+}
+
+fn add_hir_item_param_types(hir.HirModule hmod, hir.HirItem item, mut map<u32, ids.TypeId> env) → void {
+    match item.kind {
+        case hir.HirItemKind.Function let fn_data {
+            for from fn_data.params let p {
+                let hir.HirTypeAnnotation ∪ none ann ← hir.module_type_ann(hmod, p.ty) ⊥ null
+
+                if ann ⊭ none then env[p.def_id.raw] ← ann.ty
+            }
+        }
+        default {}
+    }
+}
+
+fn add_hir_local_types(hir.HirModule hmod, hir.HirStatement st, mut map<u32, ids.TypeId> env) → void {
+    match st.kind {
+        case hir.HirStatementKind.Local let loc {
+            if loc.ty ⊨ none then return
+
+            let hir.HirTypeAnnotation ∪ none lann ← hir.module_type_ann(hmod, loc.ty) ⊥ null
+
+            if lann ⊭ none then env[loc.def_id.raw] ← lann.ty
+        }
+        default {}
+    }
+}
+
+fn build_def_type_env(hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items) → map<u32, ids.TypeId> {
+    mut map<u32, ids.TypeId> env ← empty
+
+    for from decl_items let rec {
+        add_decl_def_types(rec, mut env)
+    }
+
+    for from hmod.items let item {
+        add_hir_item_param_types(hmod, item, mut env)
+    }
+
+    for from hmod.stmts let st {
+        add_hir_local_types(hmod, st, mut env)
+    }
+
+    return env
+}
+
+fn build_field_type_map(list<sem_decl.LoweredDeclRecord> decl_items, symbol.Interner interner) → map<string, ids.TypeId> {
+    mut map<string, ids.TypeId> fmap ← empty
+
+    for from decl_items let rec {
+        match rec.kind {
+            case ItemClass {
+                for from rec.fields let f {
+                    let string fname ← sym_text(interner, f.name)
+                    fmap["§:§"(rec.def_id.raw, fname)] ← f.ty
+                }
+            }
+            default {}
+        }
+    }
+
+    return fmap
+}
+
+fn populate_local_init_types(hir.HirModule hmod, mut map<u32, ids.TypeId> def_types) → void {
+    for from hmod.stmts let st {
+        match st.kind {
+            case hir.HirStatementKind.Local let loc {
+                if def_types.get(loc.def_id.raw) ⊭ none or loc.init ⊨ none then continue
+
+                let hir.HirExpression ∪ none init_ex ← hir.module_expr(hmod, loc.init) ⊥ null
+
+                if init_ex ⊭ none and init_ex.ty ⊭ none {
+                    def_types[loc.def_id.raw] ← init_ex.ty
+                }
+            }
+            default {}
+        }
+    }
+}
+
+fn resolve_expr_type_step(hir.HirModule hmod, table.TypeTable types, map<u32, ids.TypeId> def_types, map<string, ids.TypeId> field_types, hir.HirExpression ex) → ids.TypeId ∪ none {
+    if ex.ty ⊭ none then return ex.ty
+
+    match ex.kind {
+        case hir.HirExpressionKind.Path let def_id then return def_types.get(def_id.raw)
+        case hir.HirExpressionKind.Literal let lit then return literal_primitive_type(types, lit)
+        case hir.HirExpressionKind.Binary let op, lhs, ? {
+            if binop_is_bool_result(op) then return table.table_primitive(types, table.Primitive.Bool)
+
+            let hir.HirExpression ∪ none lex ← hir.module_expr(hmod, lhs) ⊥ null
+            return when lex ⊨ none then null else lex.ty
+        }
+        case hir.HirExpressionKind.Field let target, name {
+            let hir.HirExpression ∪ none tex ← hir.module_expr(hmod, target) ⊥ null
+
+            if tex ⊨ none then return null
+
+            let ids.TypeId ∪ none tty ← tex.ty
+
+            if tty ⊨ none then return null
+
+            let u32 ∪ none sraw ← struct_def_raw_of_type(types, tty)
+
+            if sraw ⊨ none then return null
+
+            return field_types.get("§:§"(sraw, sym_text(hmod.interner, name)))
+        }
+        case hir.HirExpressionKind.Index let target, ? {
+            let hir.HirExpression ∪ none tex ← hir.module_expr(hmod, target) ⊥ null
+
+            if tex ⊨ none then return null
+
+            let ids.TypeId ∪ none tty ← tex.ty
+
+            if tty ⊨ none then return null
+
+            return array_elem_type_of(types, tty)
+        }
+        case hir.HirExpressionKind.Ascribe let ?, target_ty then return target_ty
+        case hir.HirExpressionKind.Conversion let ?, target_ty, ?, ? then return target_ty
+        default then return null
+    }
+}
+
+fn populate_expr_types(mut hir.HirModule hmod, table.TypeTable types, list<sem_decl.LoweredDeclRecord> decl_items) → map<u32, ids.TypeId> {
+    mut map<u32, ids.TypeId> def_types ← build_def_type_env(hmod, decl_items)
+    let map<string, ids.TypeId> field_types ← build_field_type_map(decl_items, hmod.interner)
+
+    for exclusive 3 let ? {
+        mut bool changed ← false
+
+        for exclusive hmod.exprs.length() let i {
+            let signed idx ← sidx(i)
+            let hir.HirExpression ex ← hmod.exprs[idx]
+
+            if ex.ty ⊭ none then continue
+
+            let ids.TypeId ∪ none inferred ← resolve_expr_type_step(hmod, types, def_types, field_types, ex)
+
+            if inferred ⊭ none {
+                hir.module_set_expr_type(mut hmod, ex.id, inferred) ⊥ pass
+                changed ← true
+            }
+        }
+
+        populate_local_init_types(hmod, mut def_types)
+
+        if ¬ changed then break
+    }
+
+    return def_types
+}
+
+fn expr_type_or_unknown(hir.HirModule hmod, hir.HirExprId expr_id, ids.TypeId unknown_ty) → ids.TypeId {
+    let hir.HirExpression ∪ none ex ← hir.module_expr(hmod, expr_id) ⊥ null
+
+    if ex ⊭ none and ex.ty ⊭ none then return ex.ty
+
+    return unknown_ty
+}
+
+fn u64_to_i64_opt(u64 v) → i64 ∪ none {
+    if v ≻ 9223372036854775807 then return null
+
+    return v ↦ i64 ⊥ 0
+}
+
+fn expr_literal_i64(hir.HirModule hmod, hir.HirExprId expr_id) → i64 ∪ none {
+    let hir.HirExpression ∪ none ex ← hir.module_expr(hmod, expr_id) ⊥ null
+
+    if ex ⊨ none then return null
+
+    match ex.kind {
+        case hir.HirExpressionKind.Literal let lit {
+            match lit {
+                case hir.HirLiteral.Int let v then return u64_to_i64_opt(v)
+                case hir.HirLiteral.IntText let v, ? then return u64_to_i64_opt(v)
+                default then return null
+            }
+        }
+        case hir.HirExpressionKind.Unary let op, inner {
+            if op ≢ hir.HirUnOp.Neg then return null
+
+            let i64 ∪ none inner_v ← expr_literal_i64(hmod, inner)
+
+            if inner_v ⊨ none then return null
+
+            return 0 - inner_v
+        }
+        default then return null
+    }
+}
+
+fn ast_expr_literal_i64(ast.AstStore ast_store, SynExprId expr_id) → i64 ∪ none {
+    let ast.ExprNode ∪ none node ← ast_expr_opt(ast_store, expr_id)
+
+    if node ⊨ none then return null
+
+    match node.kind {
+        case LiteralExpr let lit {
+            match lit {
+                case LitInt let v then return u64_to_i64_opt(v)
+                case LitIntText let v, ? then return u64_to_i64_opt(v)
+                default then return null
+            }
+        }
+        case UnaryExpr let op, operand {
+            if op ≢ ast.UnOp.OpNeg then return null
+
+            let i64 ∪ none v ← ast_expr_literal_i64(ast_store, operand)
+
+            if v ⊨ none then return null
+
+            return 0 - v
+        }
+        default then return null
+    }
+}
+
+fn find_decl_record(list<sem_decl.LoweredDeclRecord> decl_items, ids.DefId target) → sem_decl.LoweredDeclRecord ∪ none {
+    for from decl_items let rec {
+        if ids.def_id_equal(rec.def_id, target) then return rec
+    }
+
+    return null
+}
+
+fn find_pending_body_for_def(list<sem_decl.PendingBody> pending_bodies, ids.DefId owner) → sem_decl.PendingBody ∪ none {
+    for from pending_bodies let pb {
+        if ids.def_id_equal(pb.owner_def_id, owner) then return pb
+    }
+
+    return null
 }
 
 # =========================================================================
 # Pass 9a: Scalar typing & store-policy check over HIR
 # =========================================================================
+
+fn is_eq_binop(hir.HirBinOp op) → bool {
+    match op {
+        case hir.HirBinOp.Eq then return true
+        case hir.HirBinOp.NotEq then return true
+        case hir.HirBinOp.ApproxEq then return true
+        case hir.HirBinOp.ApproxNotEq then return true
+        case hir.HirBinOp.FuzzyEq then return true
+        case hir.HirBinOp.FuzzyNotEq then return true
+        case hir.HirBinOp.StrictEq then return true
+        case hir.HirBinOp.StrictNotEq then return true
+        case hir.HirBinOp.Is then return true
+        case hir.HirBinOp.IsNot then return true
+        default then return false
+    }
+}
+
+fn is_plain_signed_or_unsigned_key(string key) → bool {
+    return key ∈ ["P:15", "P:16"]
+}
+
+fn is_int_literal_expr(hir.HirModule hmod, hir.HirExprId expr_id) → bool {
+    let hir.HirExpression ∪ none ex ← hir.module_expr(hmod, expr_id) ⊥ null
+
+    if ex ⊨ none then return false
+
+    match ex.kind {
+        case hir.HirExpressionKind.Literal let lit {
+            match lit {
+                case hir.HirLiteral.Int let ? then return true
+                case hir.HirLiteral.IntText let ?, ? then return true
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn should_avoid_scalar_eq_i128_jit(hir.HirModule hmod, table.TypeTable types, hir.HirBinOp op, hir.HirExprId lhs_id, hir.HirExprId rhs_id) → bool {
+    if ¬ is_eq_binop(op) then return false
+
+    let hir.HirExpression ∪ none lex ← hir.module_expr(hmod, lhs_id) ⊥ null
+    let hir.HirExpression ∪ none rex ← hir.module_expr(hmod, rhs_id) ⊥ null
+
+    if lex ⊨ none or rex ⊨ none then return false
+
+    let string lkey ← when lex.ty ⊨ none then "" else type_structural_key(types, lex.ty)
+    let string rkey ← when rex.ty ⊨ none then "" else type_structural_key(types, rex.ty)
+    return (is_plain_signed_or_unsigned_key(lkey) and is_int_literal_expr(hmod, rhs_id)) or (is_plain_signed_or_unsigned_key(rkey) and is_int_literal_expr(hmod, lhs_id))
+}
+
+fn run_scalar_binary(mut hir.HirModule hmod, mut scalar.ScalarContext sctx, hir.HirExpression ex, hir.HirBinOp op, hir.HirExprId lhs_id, hir.HirExprId rhs_id, table.TypeTable types) → void {
+    if should_avoid_scalar_eq_i128_jit(hmod, types, op, lhs_id, rhs_id) {
+        let ids.TypeId bool_ty ← table.table_primitive(types, table.Primitive.Bool)
+        hir.module_set_expr_type(mut hmod, ex.id, bool_ty) ⊥ pass
+        return
+    }
+
+    let ids.TypeId ? ← scalar.check_binary_scalar(mut hmod, mut sctx, ex.id, op, lhs_id, rhs_id, ex.ty)
+}
 
 fn run_scalar_pass(mut PassState ps, mut hir.HirModule hmod, mut table.TypeTable types) → void {
     mut scalar.ScalarContext sctx ← scalar.context_new(ps.unit_id, ps.file_path, false, mut types)
@@ -682,13 +1269,15 @@ fn run_scalar_pass(mut PassState ps, mut hir.HirModule hmod, mut table.TypeTable
 
         match ex.kind {
             case hir.HirExpressionKind.Literal let ? {
-                let ids.TypeId ? ← scalar.check_scalar_expr(mut hmod, mut sctx, ex.id, ex.ty)
+                if ex.ty ⊨ none {
+                    let ids.TypeId ? ← scalar.check_scalar_expr(mut hmod, mut sctx, ex.id, ex.ty)
+                }
             }
             case hir.HirExpressionKind.Unary let ?, ? {
                 let ids.TypeId ? ← scalar.check_scalar_expr(mut hmod, mut sctx, ex.id, ex.ty)
             }
             case hir.HirExpressionKind.Binary let op, lhs_id, rhs_id {
-                let ids.TypeId ? ← scalar.check_binary_scalar(mut hmod, mut sctx, ex.id, op, lhs_id, rhs_id, ex.ty)
+                run_scalar_binary(mut hmod, mut sctx, ex, op, lhs_id, rhs_id, types)
             }
             case hir.HirExpressionKind.Conversion let src_id, dst_ty, params, ? {
                 let ids.TypeId ? ← scalar.check_explicit_conversion(mut hmod, mut sctx, ex.id, src_id, dst_ty, params.length() ≻ 0)
@@ -721,7 +1310,7 @@ fn run_scalar_pass(mut PassState ps, mut hir.HirModule hmod, mut table.TypeTable
 fn lower_param_mode_to_call(hir.HirParamMode mode) → tc_call.ParamMode {
     match mode {
         case hir.HirParamMode.Mut then return tc_call.ParamMode.ModeMut
-        case hir.HirParamMode.Owned then return tc_call.ParamMode.ModeOwn
+        case hir.HirParamMode.From then return tc_call.ParamMode.ModeOwn
         case hir.HirParamMode.Ref then return tc_call.ParamMode.ModeRef
         default then return tc_call.ParamMode.ModeOwned
     }
@@ -781,9 +1370,67 @@ fn register_call_item(ids.UnitId unit, hir.HirModule hmod, ids.TypeId unknown_ty
     }
 }
 
-fn check_call_expr(ids.UnitId unit, hir.HirModule hmod, mut table.TypeTable types, mut proj.ProjectionContext proj_ctx, mut tc_call.CallContext cctx, hir.HirExpression ex) → void {
+fn register_decl_items_for_proj(ids.UnitId unit, list<sem_decl.LoweredDeclRecord> decl_items, mut proj.ProjectionContext proj_ctx) → void {
+    for from decl_items let rec {
+        match rec.kind {
+            case ItemClass {
+                proj.projection_register_type_params(mut proj_ctx, rec.def_id, []) ⊥ pass
+
+                for from rec.fields let f {
+                    let ids.SymbolId fsym ← ids.symbol_id_new(unit, f.name.index ↦ u32 ⊥ 0)
+                    proj.projection_register_struct_field(mut proj_ctx, rec.def_id, fsym, proj.StructFieldInfo { ty ← f.ty, optional ← f.is_optional, required ← ¬ f.has_init, span ← f.span, modifier ← proj.FieldModifier.FieldLet, visibility ← proj.MemberVisibility.VisPublic }) ⊥ pass
+                }
+            }
+            default {}
+        }
+    }
+}
+
+fn hir_arg_marker_to_call(hir.HirArgMarker ∪ none marker) → tc_call.CallArgMarker {
+    if marker ⊨ none then return tc_call.CallArgMarker.ArgNone
+
+    match marker {
+        case hir.HirArgMarker.Ref then return tc_call.CallArgMarker.ArgRef
+        case hir.HirArgMarker.Mut then return tc_call.CallArgMarker.ArgMut
+        case hir.HirArgMarker.Own then return tc_call.CallArgMarker.ArgOwn
+        case hir.HirArgMarker.Copy then return tc_call.CallArgMarker.ArgCopy
+        case hir.HirArgMarker.Axis then return tc_call.CallArgMarker.ArgAxis
+    }
+}
+
+fn convert_call_args(ids.UnitId unit, hir.HirModule hmod, list<hir.HirCallArg> args, ids.TypeId unknown_ty) → list<tc_call.CallArgInput> {
+    mut list<tc_call.CallArgInput> out ← []
+
+    for from args let a {
+        let ids.SymbolId ∪ none name_sym ← when a.name ⊨ none then null else ids.symbol_id_new(unit, a.name.index ↦ u32 ⊥ 0)
+        let ids.TypeId arg_ty ← expr_type_or_unknown(hmod, a.expr, unknown_ty)
+        let bool is_mut_arg ← a.marker ⊭ none and a.marker ≡ hir.HirArgMarker.Mut
+        let bool is_ref_arg ← a.marker ⊭ none and a.marker ≡ hir.HirArgMarker.Ref
+        out.append(tc_call.CallArgInput { name ← name_sym, ty ← arg_ty, marker ← hir_arg_marker_to_call(a.marker), spread ← a.spread, is_ref_view ← is_ref_arg, is_mut_place ← is_mut_arg, span ← a.span })
+    }
+
+    return out
+}
+
+fn check_call_expr(ids.UnitId unit, hir.HirModule hmod, ids.TypeId unknown_ty, mut table.TypeTable types, mut proj.ProjectionContext proj_ctx, mut tc_call.CallContext cctx, hir.HirExpression ex) → void {
     match ex.kind {
-        case hir.HirExpressionKind.MethodCall let recv_id, method_sym, ?, ?, ? {
+        case hir.HirExpressionKind.Call let callee_id, ?, args, ? {
+            let hir.HirExpression ∪ none callee_ex ← hir.module_expr(hmod, callee_id) ⊥ null
+
+            if callee_ex ⊨ none then return
+
+            let list<tc_call.CallArgInput> call_args ← convert_call_args(unit, hmod, args, unknown_ty)
+
+            match callee_ex.kind {
+                case hir.HirExpressionKind.Path let def_id {
+                    if cctx.functions.get(def_id.raw) ⊭ none {
+                        let _ ? ← tc_call.resolve_function_call(mut types, proj_ctx, mut cctx, def_id, [], call_args, ErrUnhandled, ex.span)
+                    }
+                }
+                default {}
+            }
+        }
+        case hir.HirExpressionKind.MethodCall let recv_id, method_sym, ?, args, ? {
             let hir.HirExpression ∪ none recv_ex ← hir.module_expr(hmod, recv_id) ⊥ null
 
             if recv_ex ⊨ none then return
@@ -794,13 +1441,14 @@ fn check_call_expr(ids.UnitId unit, hir.HirModule hmod, mut table.TypeTable type
 
             let string mname ← sym_text(hmod.interner, method_sym)
             let ids.SymbolId msym ← ids.symbol_id_new(unit, method_sym.index ↦ u32 ⊥ 0)
-            let _ ? ← tc_call.resolve_method_call(mut types, mut proj_ctx, mut cctx, recv_ty, msym, mname, [], [], ErrUnhandled, ex.span)
+            let list<tc_call.CallArgInput> call_args ← convert_call_args(unit, hmod, args, unknown_ty)
+            let _ ? ← tc_call.resolve_method_call(mut types, mut proj_ctx, mut cctx, recv_ty, msym, mname, [], call_args, ErrUnhandled, ex.span)
         }
         default {}
     }
 }
 
-fn run_calls_pass(mut PassState ps, hir.HirModule hmod, mut table.TypeTable types, intr.IntrinsicRegistry intr_reg) → proj.ProjectionContext {
+fn run_calls_pass(mut PassState ps, hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items, mut table.TypeTable types, intr.IntrinsicRegistry intr_reg) → proj.ProjectionContext {
     mut proj.ProjectionContext proj_ctx ← proj.projection_context_new(ps.unit)
     mut tc_call.CallContext cctx ← tc_call.call_context_with_registry(ps.unit, intr_reg)
     let ids.TypeId unknown_ty ← table.table_primitive(types, table.Primitive.Unknown)
@@ -809,10 +1457,13 @@ fn run_calls_pass(mut PassState ps, hir.HirModule hmod, mut table.TypeTable type
         register_call_item(ps.unit, hmod, unknown_ty, item, mut cctx, mut proj_ctx)
     }
 
+    register_decl_items_for_proj(ps.unit, decl_items, mut proj_ctx)
+
     for from hmod.exprs let ex {
-        check_call_expr(ps.unit, hmod, mut types, mut proj_ctx, mut cctx, ex)
+        check_call_expr(ps.unit, hmod, unknown_ty, mut types, mut proj_ctx, mut cctx, ex)
     }
 
+    record_diags(mut ps, diagnostic.bag_items(cctx.diagnostics))
     mark_pass(mut ps, "typecheck_calls")
     return proj_ctx
 }
@@ -847,6 +1498,55 @@ fn register_aggregate_item(hir.HirModule hmod, hir.HirItem item, mut agg.Aggrega
     }
 }
 
+fn register_decl_items_for_aggregate(list<sem_decl.LoweredDeclRecord> decl_items, mut agg.AggregateEnv agg_env) → void {
+    for from decl_items let rec {
+        match rec.kind {
+            case ItemClass {
+                let symbol.SymbolId ∪ none rname ← rec.name
+
+                if rname ⊨ none then continue
+
+                mut list<agg.StructFieldMeta> fmetas ← []
+
+                for from rec.fields let f {
+                    fmetas.append(agg.StructFieldMeta { name ← f.name, ty ← f.ty, required ← ¬ f.has_init, optional ← f.is_optional, immutable ← true, visible ← true, span ← f.span })
+                }
+
+                agg.register_struct(mut agg_env, agg.StructMeta { def_id ← rec.def_id, name ← rname, fields ← fmetas, visible_to_construct ← true, is_generic ← rec.type_params.length() ≻ 0 })
+            }
+            default {}
+        }
+    }
+}
+
+fn check_array_hir_expr(hir.HirModule hmod, list<hir.HirExprId> elems, ids.TypeId ∪ none expected_ty, span_mod.Span sp, mut tc_control.ControlEnv ctl_env) → void {
+    let ids.TypeId err_ty ← ctl_env.agg_env.error_ty
+    mut list<agg.ArrayElementEntry> entries ← []
+
+    for from elems let el_id {
+        let hir.HirExpression ∪ none el_ex ← hir.module_expr(hmod, el_id) ⊥ null
+        let ids.TypeId el_ty ← when (el_ex ⊭ none and el_ex.ty ⊭ none) then el_ex.ty else err_ty
+        let span_mod.Span el_sp ← when el_ex ⊨ none then sp else el_ex.span
+        entries.append(variant agg.ArrayElementEntry.ElemExpr { ty ← el_ty, is_named_bounded_place ← false, span ← el_sp })
+    }
+
+    let _ ? ← agg.check_array_elements(mut ctl_env.agg_env, entries, expected_ty, sp)
+}
+
+fn check_tuple_hir_expr(hir.HirModule hmod, list<hir.HirExprId> elems, ids.TypeId ∪ none expected_ty, span_mod.Span sp, mut tc_control.ControlEnv ctl_env) → void {
+    let ids.TypeId err_ty ← ctl_env.agg_env.error_ty
+    mut list<agg.TupleItemEntry> items ← []
+
+    for from elems let el_id {
+        let hir.HirExpression ∪ none el_ex ← hir.module_expr(hmod, el_id) ⊥ null
+        let ids.TypeId el_ty ← when (el_ex ⊭ none and el_ex.ty ⊭ none) then el_ex.ty else err_ty
+        let span_mod.Span el_sp ← when el_ex ⊨ none then sp else el_ex.span
+        items.append(agg.TupleItemEntry { ty ← el_ty, is_named_bounded_place ← false, span ← el_sp })
+    }
+
+    let _ ? ← agg.check_tuple_elements(mut ctl_env.agg_env, items, null, expected_ty, sp)
+}
+
 fn check_aggregate_expr(hir.HirModule hmod, ids.TypeId bool_ty, hir.HirExpression ex, mut tc_control.ControlEnv ctl_env) → void {
     match ex.kind {
         case hir.HirExpressionKind.If let cond_id, ?, ? {
@@ -855,26 +1555,186 @@ fn check_aggregate_expr(hir.HirModule hmod, ids.TypeId bool_ty, hir.HirExpressio
             let span_mod.Span csp ← when cond_ex ⊨ none then ex.span else cond_ex.span
             let _ ? ← tc_control.check_condition_type(mut ctl_env, cty, false, "", csp)
         }
+        case hir.HirExpressionKind.Array let elems {
+            check_array_hir_expr(hmod, elems, null, ex.span, mut ctl_env)
+        }
+        case hir.HirExpressionKind.Tuple let elems {
+            check_tuple_hir_expr(hmod, elems, null, ex.span, mut ctl_env)
+        }
         default {}
     }
 }
 
-fn run_aggregate_pass(mut PassState ps, hir.HirModule hmod, mut table.TypeTable types) → void {
+fn is_unknown_or_error_ty(table.TypeTable types, ids.TypeId ty) → bool {
+    let string key ← type_structural_key(types, ty)
+    return key ∈ ["E", "P:7", ""]
+}
+
+fn check_local_init_aggregate(hir.HirModule hmod, hir.HirLocal loc, mut tc_control.ControlEnv ctl_env) → void {
+    let hir.HirExprId ∪ none init_id ← loc.init
+    let hir.HirTypeAnnId ∪ none ty_id ← loc.ty
+
+    if init_id ⊨ none or ty_id ⊨ none then return
+
+    let hir.HirTypeAnnotation ∪ none ann ← hir.module_type_ann(hmod, ty_id) ⊥ null
+    let hir.HirExpression ∪ none init_ex ← hir.module_expr(hmod, init_id) ⊥ null
+
+    if ann ⊨ none or init_ex ⊨ none then return
+
+    match init_ex.kind {
+        case hir.HirExpressionKind.Tuple let elems {
+            if type_is_tuple(ctl_env.agg_env.types, ann.ty) {
+                check_tuple_hir_expr(hmod, elems, ann.ty, init_ex.span, mut ctl_env)
+            }
+        }
+        case hir.HirExpressionKind.Array let elems {
+            check_array_hir_expr(hmod, elems, ann.ty, init_ex.span, mut ctl_env)
+        }
+        default {}
+    }
+}
+
+fn check_return_hir_stmt(hir.HirModule hmod, hir.HirExprId ∪ none val_id, span_mod.Span st_span, mut tc_control.ControlEnv ctl_env) → void {
+    mut ids.TypeId ∪ none vty ← null
+
+    if val_id ⊭ none {
+        let hir.HirExpression ∪ none vex ← hir.module_expr(hmod, val_id) ⊥ null
+
+        if vex ⊨ none or vex.ty ⊨ none or is_unknown_or_error_ty(ctl_env.agg_env.types, vex.ty) then return
+
+        vty ← vex.ty
+    }
+
+    let _ ? ← tc_control.check_return_stmt(mut ctl_env, vty, st_span)
+}
+
+fn check_expr_hir_stmt(hir.HirModule hmod, hir.HirExprId expr_id, span_mod.Span st_span, mut tc_control.ControlEnv ctl_env) → void {
+    let hir.HirExpression ∪ none ex ← hir.module_expr(hmod, expr_id) ⊥ null
+
+    if ex ⊨ none then return
+
+    let span_mod.Span ex_span ← ex.span
+
+    match ex.kind {
+        case hir.HirExpressionKind.Throw let val_id {
+            let ids.TypeId err_fb ← ids.type_id_new(ctl_env.agg_env.error_ty.unit, ctl_env.agg_env.error_ty.index)
+            let ids.TypeId vty ← expr_type_or_unknown(hmod, val_id, err_fb)
+            let _ ? ← tc_control.check_throw_expr(mut ctl_env, vty, ex_span)
+        }
+        case hir.HirExpressionKind.If let ?, then_b, else_b {
+            check_fn_body_control(hmod, then_b, mut ctl_env)
+
+            if else_b ⊭ none then check_fn_body_control(hmod, else_b, mut ctl_env)
+        }
+        case hir.HirExpressionKind.BlockExpr let inner {
+            check_fn_body_control(hmod, inner, mut ctl_env)
+        }
+        default {
+            if ex.ty ⊭ none {
+                let _ ? ← tc_control.check_dropped_expr_type(mut ctl_env, ex.ty, st_span)
+            }
+        }
+    }
+}
+
+fn check_fn_body_control(hir.HirModule hmod, hir.HirBlockId blk_id, mut tc_control.ControlEnv ctl_env) → void {
+    let hir.HirBlock ∪ none blk ← hir.module_block(hmod, blk_id) ⊥ null
+
+    if blk ⊨ none then return
+
+    for from blk.stmts let st_id {
+        let hir.HirStatement ∪ none st ← hir.module_stmt(hmod, st_id) ⊥ null
+
+        if st ⊨ none then continue
+
+        match st.kind {
+            case hir.HirStatementKind.Local let loc then check_local_init_aggregate(hmod, loc, mut ctl_env)
+            case hir.HirStatementKind.Return let val_id then check_return_hir_stmt(hmod, val_id, st.span, mut ctl_env)
+            case hir.HirStatementKind.Expr let expr_id then check_expr_hir_stmt(hmod, expr_id, st.span, mut ctl_env)
+            default {}
+        }
+    }
+}
+
+fn check_ast_match_patterns(ast.AstStore ast_store, SynStmtId st_id, ids.TypeId expected_ty, mut tc_control.PatternArena pat_arena, mut tc_control.ControlEnv ctl_env) → void {
+    let ast.StmtNode ∪ none node ← ast_stmt_opt(ast_store, st_id)
+
+    if node ⊨ none then return
+
+    match node.kind {
+        case MatchStmt let ?, ?, arms, ? {
+            for from arms let arm {
+                for from arm.patterns let ? {
+                    let unsigned idx ← tc_control.pattern_alloc(mut pat_arena, variant PatWildcard)
+                    tc_control.check_pattern(mut ctl_env, pat_arena, idx, expected_ty, arm.span)
+                }
+            }
+        }
+        default {}
+    }
+}
+
+fn check_fn_item_control(hir.HirModule hmod, hir.HirItem item, mut tc_control.ControlEnv ctl_env) → void {
+    match item.kind {
+        case hir.HirItemKind.Function let fn_data {
+            let hir.HirBlockId ∪ none body_id ← fn_data.body
+
+            if body_id ⊨ none then return
+
+            ctl_env.allows_return ← true
+            ctl_env.expected_return ← null
+            ctl_env.inferred_return ← null
+            ctl_env.error_sink ← null
+
+            if fn_data.ret_ty ⊭ none {
+                let hir.HirTypeAnnotation ∪ none rann ← hir.module_type_ann(hmod, fn_data.ret_ty) ⊥ null
+
+                if rann ⊭ none and ¬ is_unknown_or_error_ty(ctl_env.agg_env.types, rann.ty) {
+                    ctl_env.expected_return ← rann.ty
+                }
+            }
+
+            check_fn_body_control(hmod, body_id, mut ctl_env)
+        }
+        default {}
+    }
+}
+
+fn check_pending_body_patterns(ast.AstStore ast_store, sem_decl.PendingBody pb, ids.TypeId unknown_ty, mut tc_control.PatternArena pat_arena, mut tc_control.ControlEnv ctl_env) → void {
+    let ast.BlockStmt ∪ none blk ← pb.block
+
+    if blk ⊨ none then return
+
+    for from blk.statements let st_id {
+        check_ast_match_patterns(ast_store, st_id, unknown_ty, mut pat_arena, mut ctl_env)
+    }
+}
+
+fn run_aggregate_pass(ast.AstStore ast_store, hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items, list<sem_decl.PendingBody> pending_bodies, mut table.TypeTable types, mut PassState ps) → void {
     mut agg.AggregateEnv agg_env ← agg.aggregate_env_new(ps.unit_id, ps.file_path, mut types)
 
     for from hmod.items let item {
         register_aggregate_item(hmod, item, mut agg_env)
     }
 
+    register_decl_items_for_aggregate(decl_items, mut agg_env)
     mut tc_control.ControlEnv ctl_env ← tc_control.control_env_new(agg_env)
-    let tc_control.PatternArena pat_arena ← tc_control.pattern_arena_new()
-    let ids.TypeId bool_ty ← table.table_primitive(types, Bool)
+    mut tc_control.PatternArena pat_arena ← tc_control.pattern_arena_new()
+    let ids.TypeId bool_ty ← table.table_primitive(types, table.Primitive.Bool)
+    let ids.TypeId unknown_ty ← table.table_primitive(types, table.Primitive.Unknown)
 
     for from hmod.exprs let ex {
         check_aggregate_expr(hmod, bool_ty, ex, mut ctl_env)
     }
 
-    let _ ? ← pat_arena
+    for from hmod.items let item {
+        check_fn_item_control(hmod, item, mut ctl_env)
+    }
+
+    for from pending_bodies let pb {
+        check_pending_body_patterns(ast_store, pb, unknown_ty, mut pat_arena, mut ctl_env)
+    }
+
     record_diags(mut ps, diagnostic.bag_items(ctl_env.agg_env.diagnostics))
     mark_pass(mut ps, "typecheck_aggregate")
 }
@@ -883,8 +1743,53 @@ fn run_aggregate_pass(mut PassState ps, hir.HirModule hmod, mut table.TypeTable 
 # Pass 9d-9h: Projection, Flow, Shaped, Spaces, Sort
 # =========================================================================
 
-fn run_projection_pass(mut PassState ps, proj.ProjectionContext proj_ctx) → void {
-    let _ ? ← proj_ctx
+fn check_single_field_projection(mut PassState ps, hir.HirModule hmod, mut table.TypeTable types, mut proj.ProjectionContext proj_ctx, hir.HirExpression ex, hir.HirExprId target, symbol.SymbolId name) → void {
+    let hir.HirExpression ∪ none tex ← hir.module_expr(hmod, target) ⊥ null
+
+    if tex ⊨ none then return
+
+    let ids.TypeId ∪ none target_ty ← tex.ty
+
+    if target_ty ⊨ none then return
+
+    let u32 ∪ none struct_raw ← struct_def_raw_of_type(types, target_ty)
+
+    if struct_raw ⊨ none then return
+
+    let ids.SymbolId field_sym ← ids.symbol_id_new(ps.unit, name.index ↦ u32 ⊥ 0)
+    let string field_name ← sym_text(hmod.interner, name)
+
+    do {
+        let proj.ProjectionLookup found ← proj.lookup_named_projection(types, proj_ctx, target_ty, field_sym)
+
+        match found {
+            case Resolved let resolved_proj {
+                let _ ? ← proj.effective_projection_read_type(mut types, mut proj_ctx, target_ty, resolved_proj)
+            }
+            case proj.ProjectionLookup.Absent {
+                emit_analysis_diag(mut ps, "E0548", Typecheck, diagnostic.Severity.Error, ex.span, [make_arg("name", field_name)])
+            }
+            case Ambiguous let ? {
+                emit_analysis_diag(mut ps, "E0545", Typecheck, diagnostic.Severity.Error, ex.span, [make_arg("name", field_name)])
+            }
+        }
+    }
+    catch err {
+        let _ ? ← err
+        emit_analysis_diag(mut ps, "E0774", Typecheck, diagnostic.Severity.Error, ex.span, [make_arg("reason", "projection_error"), make_arg("name", field_name)])
+    }
+}
+
+fn run_projection_pass(mut PassState ps, hir.HirModule hmod, mut table.TypeTable types, mut proj.ProjectionContext proj_ctx) → void {
+    for from hmod.exprs let ex {
+        match ex.kind {
+            case hir.HirExpressionKind.Field let target, name {
+                check_single_field_projection(mut ps, hmod, mut types, mut proj_ctx, ex, target, name)
+            }
+            default {}
+        }
+    }
+
     mark_pass(mut ps, "typecheck_projection")
 }
 
@@ -895,31 +1800,215 @@ fn run_flow_pass(mut PassState ps, hir.HirModule hmod) → tc_flow.DefiniteAssig
     return flow_res
 }
 
-fn run_shaped_pass(mut PassState ps, table.TypeTable types) → void {
-    let tc_shape.ShapeContext sctx ← tc_shape.shape_context_new(ps.unit)
-    let _ ? ← types
-    let _ ? ← tc_shape.shape_diagnostic_count(sctx)
-    mark_pass(mut ps, "typecheck_shaped")
+fn parse_shape_suffix(string key, string prefix, ids.UnitId unit) → ids.IndexId ∪ none {
+    let string ∪ none rest ← key_after(key, prefix)
+
+    if rest ⊨ none then return null
+
+    let u32 ∪ none sidx_val ← parse_second_u32_field(rest)
+
+    if sidx_val ⊨ none then return null
+
+    return ids.index_id_new(unit, sidx_val)
 }
 
-fn run_spaces_pass(mut PassState ps, list<sem_decl.LoweredDeclRecord> decl_items) → void {
-    let tc_space.SpaceRegistry sreg ← tc_space.space_registry_new(ps.unit_id, ps.file_path)
+fn extract_shape_id_for_type(mut table.TypeTable types, ids.TypeId ty) → ids.IndexId ∪ none {
+    let string key ← type_structural_key(types, ty)
+    let string ∪ none ba_rest ← key_after(key, "BA:")
 
-    for from decl_items let rec {
-        match rec.kind {
-            case ItemSpace {
-                let _ ? ← sreg
+    if ba_rest ⊭ none {
+        let u32 ∪ none cap_idx ← parse_second_u32_field(ba_rest)
+
+        if cap_idx ⊨ none then return null
+
+        return table.table_intern_index(mut types, variant IndexTuple { elems ← [cap_idx] })
+    }
+
+    let ids.IndexId ∪ none te ← parse_shape_suffix(key, "TE:", types.unit)
+
+    if te ⊭ none then return te
+
+    let ids.IndexId ∪ none ve ← parse_shape_suffix(key, "VE:", types.unit)
+
+    if ve ⊭ none then return ve
+
+    return parse_shape_suffix(key, "MX:", types.unit)
+}
+
+fn check_single_shaped_index(mut PassState ps, hir.HirModule hmod, tc_shape.ShapeContext sctx, hir.HirExpression ex, hir.HirExprId target, hir.HirExprId index, mut table.TypeTable types) → void {
+    let hir.HirExpression ∪ none tex ← hir.module_expr(hmod, target) ⊥ null
+
+    if tex ⊨ none then return
+
+    let ids.TypeId ∪ none target_ty ← tex.ty
+
+    if target_ty ⊨ none then return
+
+    let ids.IndexId ∪ none shape_id ← extract_shape_id_for_type(mut types, target_ty)
+
+    if shape_id ⊨ none then return
+
+    let i64 ∪ none coord ← expr_literal_i64(hmod, index)
+
+    if coord ⊨ none then return
+
+    let list<u64> ∪ none bounds ← tc_shape.shape_static_dims(types, sctx, shape_id)
+
+    if bounds ⊨ none or bounds.length() ≡ 0 then return
+
+    let u64 bound ← bounds[0]
+
+    if coord ≺ 0 or (coord ↦ u64 ⊥ 0) ≽ bound {
+        emit_analysis_diag(mut ps, tc_shape.DIAG_INCOMPATIBLE_TENSOR_INDEX, Typecheck, diagnostic.Severity.Error, ex.span, [make_arg("bound", "§"(bound)), make_arg("axis", "0")])
+    }
+}
+
+fn run_shaped_pass(mut PassState ps, hir.HirModule hmod, mut table.TypeTable types) → void {
+    let tc_shape.ShapeContext sctx ← tc_shape.shape_context_new(ps.unit)
+
+    for from hmod.exprs let ex {
+        match ex.kind {
+            case hir.HirExpressionKind.Index let target, index {
+                check_single_shaped_index(mut ps, hmod, sctx, ex, target, index, mut types)
             }
             default {}
         }
     }
 
+    record_diags(mut ps, sctx.diagnostics)
+    mark_pass(mut ps, "typecheck_shaped")
+}
+
+fn build_space_axis_domain(ast.AstStore ast_store, SynExprId domain_expr_id) → tc_space.SpaceAxisDomain {
+    let ast.ExprNode ∪ none node ← ast_expr_opt(ast_store, domain_expr_id)
+
+    if node ⊨ none then return variant tc_space.SpaceAxisDomain.Values { values ← [] }
+
+    match node.kind {
+        case RangeExpr let start, ?, ?, end, ?, kind {
+            let i64 lo ← ast_expr_literal_i64(ast_store, start) ⁇ 0
+            let i64 hi ← ast_expr_literal_i64(ast_store, end) ⁇ 0
+            let tc_space.SpaceAxisValue lo_val ← variant tc_space.SpaceAxisValue.IntVal { value ← lo ↦ i128 }
+            let tc_space.SpaceAxisValue hi_val ← variant tc_space.SpaceAxisValue.IntVal { value ← hi ↦ i128 }
+            let bool inc ← kind ≡ RangeInclusive
+            return variant tc_space.SpaceAxisDomain.IntRange { start ← lo_val, end ← hi_val, inclusive ← inc, step ← 1 }
+        }
+        case ArrayExpr let elements {
+            mut list<tc_space.SpaceAxisValue> vals ← []
+
+            for from elements let el {
+                match el {
+                    case ast.ArrayElement.ElemExpr let ?, ex_id {
+                        let i64 ∪ none iv ← ast_expr_literal_i64(ast_store, ex_id)
+
+                        if iv ⊭ none {
+                            vals.append(variant tc_space.SpaceAxisValue.IntVal { value ← iv ↦ i128 })
+                        }
+                    }
+                    default {}
+                }
+            }
+
+            return variant tc_space.SpaceAxisDomain.Values { values ← vals }
+        }
+        default {
+            return variant tc_space.SpaceAxisDomain.Values { values ← [] }
+        }
+    }
+}
+
+fn register_single_space_item(mut PassState ps, ast.AstStore ast_store, hir.HirModule hmod, table.TypeTable types, ids.TypeId int_ty, sem_decl.LoweredDeclRecord rec, mut tc_space.SpaceRegistry sreg, mut diagnostic.DiagnosticBag sbag) → void {
+    let string space_name ← when rec.name ⊨ none then "" else sym_text(hmod.interner, rec.name)
+    mut map<string, bool> seen_axes ← empty
+    mut list<tc_space.SpaceAxisSpec> axis_specs ← []
+
+    for from rec.space_axes let ax {
+        let string aname ← sym_text(hmod.interner, ax.name)
+
+        if seen_axes.get(aname) ⊭ none {
+            emit_analysis_diag(mut ps, tc_space.DIAG_SPACE_DUPLICATE_AXIS, Typecheck, diagnostic.Severity.Error, ax.span, [make_arg("name", aname)])
+            continue
+        }
+
+        seen_axes[aname] ← true
+        let tc_space.SpaceAxisDomain dom ← build_space_axis_domain(ast_store, ax.domain_expr_id)
+        let tc_space.SpaceAxisSpec spec ← tc_space.SpaceAxisSpec { def_raw ← ax.def_id.raw, name_sym ← ax.name.index ↦ u32 ⊥ 0, order ← ax.order, ty_index ← int_ty.index, domain ← dom, requires_runtime_uniqueness_check ← false, static_extent ← null }
+        let bool ? ← tc_space.check_space_axis_registration(sreg, spec, types, aname, ax.span, mut sbag)
+        axis_specs.append(spec)
+    }
+
+    mut map<string, bool> seen_methods ← empty
+
+    for from rec.space_methods let sm {
+        let string mname ← sym_text(hmod.interner, sm.name)
+        let bool is_dup ← seen_methods.get(mname) ⊭ none
+        seen_methods[mname] ← true
+        let bool ? ← tc_space.check_space_method_registration(sreg, mname, is_dup, tc_space.SpaceMethodErrorKind.MethodOk, sm.span, mut sbag)
+    }
+
+    let tc_space.SpaceDomainSpec dspec ← tc_space.SpaceDomainSpec { space_def_raw ← rec.def_id.raw, size_param_syms ← [], axes ← axis_specs, methods ← [], predicate_id ← 0 }
+    let u32 ? ← tc_space.space_register_domain(mut sreg, dspec, space_name)
+}
+
+fn run_spaces_pass(ast.AstStore ast_store, hir.HirModule hmod, table.TypeTable types, list<sem_decl.LoweredDeclRecord> decl_items, mut PassState ps) → void {
+    mut tc_space.SpaceRegistry sreg ← tc_space.space_registry_new(ps.unit_id, ps.file_path)
+    mut diagnostic.DiagnosticBag sbag ← diagnostic.bag_new()
+    let ids.TypeId int_ty ← table.table_primitive(types, table.Primitive.Int)
+
+    for from decl_items let rec {
+        match rec.kind {
+            case ItemSpace then register_single_space_item(mut ps, ast_store, hmod, types, int_ty, rec, mut sreg, mut sbag)
+            default {}
+        }
+    }
+
+    record_diags(mut ps, diagnostic.bag_items(sbag))
     mark_pass(mut ps, "typecheck_spaces")
 }
 
-fn run_sort_pass(mut PassState ps, mut table.TypeTable types) → void {
+fn invoke_sort_check(mut PassState ps, bool is_keys, ids.TypeId source_ty, span_mod.Span source_span, span_mod.Span call_span, proj.ProjectionContext proj_ctx, mut table.TypeTable types, mut tc_sort.SortContext sort_ctx) → void {
+    do {
+        if is_keys {
+            mut proj.ProjectionContext pcopy ← copy proj_ctx
+            mut list<tc_sort.SortKeyOperand> keys ← []
+            let ids.TypeId ? ← tc_sort.check_sort_keys_expr(mut types, mut pcopy, mut sort_ctx, tc_sort.SortSourceMode.Values, source_ty, source_span, mut keys, null)
+        } else {
+            let ids.TypeId ? ← tc_sort.check_sort_expr(mut types, proj_ctx, mut sort_ctx, tc_sort.SortSourceMode.Values, source_ty, source_span, null, call_span)
+        }
+    }
+    catch err {
+        let _ ? ← err
+        emit_analysis_diag(mut ps, "E0774", Typecheck, diagnostic.Severity.Error, call_span, [make_arg("reason", "sort_error")])
+    }
+}
+
+fn check_single_sort_expr(mut PassState ps, hir.HirModule hmod, mut table.TypeTable types, proj.ProjectionContext proj_ctx, mut tc_sort.SortContext sort_ctx, ids.TypeId unknown_ty, hir.HirExpression ex) → void {
+    match ex.kind {
+        case hir.HirExpressionKind.MethodCall let recv_id, method_sym, ?, ?, ? {
+            let string mname ← sym_text(hmod.interner, method_sym)
+            let bool is_sort ← mname ∈ ["sort", "sorted", "ordina", "ordinata"]
+            let bool is_keys ← mname ≡ "sort_by"
+
+            if ¬ is_sort and ¬ is_keys then return
+
+            let hir.HirExpression ∪ none rex ← hir.module_expr(hmod, recv_id) ⊥ null
+            let ids.TypeId source_ty ← when (rex ⊭ none and rex.ty ⊭ none) then rex.ty else unknown_ty
+            let span_mod.Span source_span ← when rex ⊨ none then ex.span else rex.span
+            invoke_sort_check(mut ps, is_keys, source_ty, source_span, ex.span, proj_ctx, mut types, mut sort_ctx)
+        }
+        default {}
+    }
+}
+
+fn run_sort_pass(mut PassState ps, hir.HirModule hmod, mut table.TypeTable types, proj.ProjectionContext proj_ctx) → void {
     let ids.TypeId err_ty ← table.table_error(mut types)
-    let tc_sort.SortContext sort_ctx ← tc_sort.sort_context_new(ps.unit, ps.file_path, err_ty)
+    let ids.TypeId unknown_ty ← table.table_primitive(types, table.Primitive.Unknown)
+    mut tc_sort.SortContext sort_ctx ← tc_sort.sort_context_new(ps.unit, ps.file_path, err_ty)
+
+    for from hmod.exprs let ex {
+        check_single_sort_expr(mut ps, hmod, mut types, proj_ctx, mut sort_ctx, unknown_ty, ex)
+    }
+
     record_diags(mut ps, tc_sort.sort_diagnostics(sort_ctx))
     mark_pass(mut ps, "typecheck_sort")
 }
@@ -945,10 +2034,91 @@ class CollectedKernelFacts {
     let list<sem_kernel.CallEdge> edges
 }
 
-fn run_facts_and_regions_pass(mut PassState ps, hir.HirModule hmod, mut table.TypeTable types) → FactsPassOutput {
+fn collect_binary_hir_ids_in_expr(hir.HirModule hmod, hir.HirExprId expr_id, mut list<u32> out) → void {
+    let hir.HirExpression ∪ none ex ← hir.module_expr(hmod, expr_id) ⊥ null
+
+    if ex ⊨ none then return
+
+    match ex.kind {
+        case hir.HirExpressionKind.Binary let ?, lhs, rhs {
+            if ex.hir_id.raw ∉ out {
+                out.append(ex.hir_id.raw)
+            }
+
+            collect_binary_hir_ids_in_expr(hmod, lhs, mut out)
+            collect_binary_hir_ids_in_expr(hmod, rhs, mut out)
+        }
+        case hir.HirExpressionKind.Unary let ?, op {
+            collect_binary_hir_ids_in_expr(hmod, op, mut out)
+        }
+        case hir.HirExpressionKind.Ascribe let src, ? {
+            collect_binary_hir_ids_in_expr(hmod, src, mut out)
+        }
+        default {}
+    }
+}
+
+fn add_nullable_def(mut PassState ps, u32 def_raw) → void {
+    if def_raw ∉ ps.nullable_field_defs {
+        ps.nullable_field_defs.append(def_raw)
+    }
+}
+
+fn collect_nullable_defs_from_decl(mut PassState ps, table.TypeTable types, sem_decl.LoweredDeclRecord rec) → void {
+    for from rec.fields let f {
+        if f.is_optional or type_is_nullable_or_contains_nullable(types, f.ty) {
+            add_nullable_def(mut ps, f.def_id.raw)
+        }
+    }
+
+    for from rec.params let p {
+        if p.ty ⊭ none and type_is_nullable_or_contains_nullable(types, p.ty) {
+            add_nullable_def(mut ps, p.def_id.raw)
+        }
+    }
+
+    if rec.target_ty ⊭ none and type_is_nullable_or_contains_nullable(types, rec.target_ty) {
+        add_nullable_def(mut ps, rec.def_id.raw)
+    }
+}
+
+fn collect_nullable_defs_from_stmt(mut PassState ps, hir.HirModule hmod, table.TypeTable types, hir.HirStatement st) → void {
+    match st.kind {
+        case hir.HirStatementKind.Local let loc {
+            if loc.ty ⊨ none then return
+
+            let hir.HirTypeAnnotation ∪ none ann ← hir.module_type_ann(hmod, loc.ty) ⊥ null
+
+            if ann ⊭ none and type_is_nullable_or_contains_nullable(types, ann.ty) {
+                add_nullable_def(mut ps, loc.def_id.raw)
+            }
+        }
+        default {}
+    }
+}
+
+fn populate_absence_fact_inputs(mut PassState ps, hir.HirModule hmod, table.TypeTable types, list<sem_decl.LoweredDeclRecord> decl_items, list<sem_stmt.LoweredLoop> lowered_loops) → void {
+    for from decl_items let rec {
+        collect_nullable_defs_from_decl(mut ps, types, rec)
+    }
+
+    for from hmod.stmts let st {
+        collect_nullable_defs_from_stmt(mut ps, hmod, types, st)
+    }
+
+    for from lowered_loops let lp {
+        if lp.filter ⊭ none {
+            collect_binary_hir_ids_in_expr(hmod, lp.filter, mut ps.query_predicate_expr_hirs)
+        }
+    }
+}
+
+fn run_facts_and_regions_pass(mut PassState ps, mut hir.HirModule hmod, mut table.TypeTable types, list<sem_decl.LoweredDeclRecord> decl_items, list<sem_stmt.LoweredLoop> lowered_loops) → FactsPassOutput {
     mut origins.RegionFacts ∪ none reg_facts ← null
     mut list<origins.FunctionProvenanceSummary> prov ← []
     mut origins.ArtifactExprFacts art_facts ← origins.artifact_facts_empty()
+    hmod.types ← copy types
+    populate_absence_fact_inputs(mut ps, hmod, types, decl_items, lowered_loops)
 
     do {
         reg_facts ← origins.analyze_regions(hmod)
@@ -965,6 +2135,7 @@ fn run_facts_and_regions_pass(mut PassState ps, hir.HirModule hmod, mut table.Ty
         }
         catch err {
             let _ ? ← err
+            emit_analysis_diag(mut ps, "E0774", Analysis, diagnostic.Severity.Error, span_mod.span_default(), [make_arg("reason", "provenance_reduction_failed")])
         }
     }
 
@@ -973,6 +2144,7 @@ fn run_facts_and_regions_pass(mut PassState ps, hir.HirModule hmod, mut table.Ty
     }
     catch err {
         let _ ? ← err
+        emit_analysis_diag(mut ps, "E0774", Analysis, diagnostic.Severity.Error, span_mod.span_default(), [make_arg("reason", "artifact_expr_facts_failed")])
     }
 
     mark_pass(mut ps, "facts_regions")
@@ -988,70 +2160,304 @@ fn run_borrow_pass(mut PassState ps, hir.HirModule hmod, origins.RegionFacts ∪
     return bres
 }
 
-fn build_kernel_callable_fact(hir.HirModule hmod, ids.DefId def_id, span_mod.Span item_span, hir.HirFunction fn_data, mut sem_kernel.ModuleFacts mod_facts) → sem_kernel.KernelCallableFact {
-    let string fname ← sym_text(hmod.interner, fn_data.name)
+fn host_effect_name_kind(string name) → sem_kernel.PurityEventKind ∪ none {
+    if name ∈ ["read_line", "lege_lineam"] then return sem_kernel.PurityEventKind.HostEffectReadLine
 
-    if fn_data.is_kernel {
-        mod_facts.kernels.append(sem_kernel.KernelFact { def_id ← def_id, name ← fname, is_public ← false })
-    }
+    if name ∈ ["route", "iter"] then return sem_kernel.PurityEventKind.HostEffectRoute
 
-    mut list<sem_kernel.KernelParamFact> kparams ← []
+    if name ∈ ["print", "println", "console_log", "scribe", "scribere", "emit"] then return sem_kernel.PurityEventKind.HostEffectConsoleSink
 
-    for from fn_data.params let p {
-        let hir.HirTypeAnnotation ∪ none ann ← hir.module_type_ann(hmod, p.ty) ⊥ null
-
-        if ann ⊭ none {
-            kparams.append(sem_kernel.KernelParamFact { name ← sym_text(hmod.interner, p.name), ty ← ann.ty, is_mut ← p.mode ≡ hir.HirParamMode.Mut, span ← p.span })
-        }
-    }
-
-    return sem_kernel.KernelCallableFact { def_id ← def_id, name ← fname, is_kernel ← fn_data.is_kernel, is_public ← false, is_async ← fn_data.is_async, is_generator ← fn_data.is_generator, check_lane_abi ← fn_data.is_kernel, in_region ← false, params ← kparams, ret_ty ← null, err_ty ← null, events ← [], span ← item_span }
+    return null
 }
 
-fn collect_kernel_facts(hir.HirModule hmod) → CollectedKernelFacts {
-    mut list<sem_kernel.KernelCallableFact> callables ← []
-    mut sem_kernel.ModuleFacts mod_facts ← sem_kernel.module_facts_new()
-    let list<sem_kernel.CallEdge> edges ← []
+fn empty_purity_event(sem_kernel.PurityEventKind kind, string target_name, bool is_pure, bool is_readonly, span_mod.Span sp) → sem_kernel.PurityEvent {
+    return sem_kernel.PurityEvent { kind ← kind, target_name ← target_name, target_decl_depth ← 0, target_is_pure ← is_pure, target_is_readonly ← is_readonly, target_mutates_receiver ← false, target_is_readonly_root ← false, target_is_readonly_alias ← false, target_is_local_alias_rebind ← false, target_is_exclusive_value ← false, arg_count ← 0, span ← sp }
+}
 
-    for from hmod.items let item {
-        match item.kind {
-            case hir.HirItemKind.Function let fn_data {
-                callables.append(build_kernel_callable_fact(hmod, item.def_id, item.span, fn_data, mut mod_facts))
+fn make_kbody_event(sem_kernel.KernelBodyEventKind kind, ids.DefId callee, string label, ids.UnitId unit, span_mod.Span sp) → sem_kernel.KernelBodyEvent {
+    return sem_kernel.KernelBodyEvent { kind ← kind, callee ← callee, label ← label, imported_is_kernel ← false, imported_is_public ← false, imported_is_helper ← false, ty ← ids.type_id_new(unit, 0), span ← sp }
+}
+
+fn collect_kernel_call_expr(hir.HirModule hmod, ids.DefId caller_def, map<u32, bool> fn_is_pure, map<u32, bool> fn_is_readonly, map<u32, string> fn_names, map<u32, bool> mut_param_defs, hir.HirExprId callee_id, list<hir.HirCallArg> args, span_mod.Span sp, mut list<sem_kernel.KernelBodyEvent> kevents, mut list<sem_kernel.PurityEvent> pevents, mut list<sem_kernel.CallEdge> edges) → void {
+    for from args let a {
+        collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, a.expr, mut kevents, mut pevents, mut edges)
+    }
+
+    let hir.HirExpression ∪ none cex ← hir.module_expr(hmod, callee_id) ⊥ null
+
+    if cex ⊨ none then return
+
+    match cex.kind {
+        case hir.HirExpressionKind.Path let callee_def {
+            let string cname ← fn_names.get(callee_def.raw) ⁇ ""
+            edges.append(sem_kernel.CallEdge { caller ← caller_def, callee ← callee_def })
+            let sem_kernel.PurityEventKind ∪ none hkind ← host_effect_name_kind(cname)
+
+            if hkind ⊭ none {
+                kevents.append(make_kbody_event(sem_kernel.KernelBodyEventKind.HostEffect, callee_def, cname, hmod.types.unit, sp))
+                pevents.append(empty_purity_event(hkind, cname, false, false, sp))
+            } else {
+                kevents.append(make_kbody_event(sem_kernel.KernelBodyEventKind.CallLocal, callee_def, cname, hmod.types.unit, sp))
+                pevents.append(empty_purity_event(sem_kernel.PurityEventKind.CallFunction, cname, fn_is_pure.get(callee_def.raw) ⁇ false, fn_is_readonly.get(callee_def.raw) ⁇ false, sp))
             }
-            default {}
+        }
+        default {
+            kevents.append(make_kbody_event(sem_kernel.KernelBodyEventKind.CallDynamic, caller_def, "dynamic", hmod.types.unit, sp))
         }
     }
-
-    return CollectedKernelFacts { callables ← callables, mod_facts ← mod_facts, edges ← edges }
 }
 
-fn run_kernel_pass(mut PassState ps, hir.HirModule hmod, table.TypeTable types) → KernelPassOutput {
-    mut sem_kernel.DiagnosticSink sink ← sem_kernel.sink_new()
-    let CollectedKernelFacts kfacts ← collect_kernel_facts(hmod)
+fn collect_kernel_async_or_effect(hir.HirModule hmod, ids.DefId caller_def, map<u32, bool> fn_is_pure, map<u32, bool> fn_is_readonly, map<u32, string> fn_names, map<u32, bool> mut_param_defs, hir.HirExpression ex, mut list<sem_kernel.KernelBodyEvent> kevents, mut list<sem_kernel.PurityEvent> pevents, mut list<sem_kernel.CallEdge> edges) → void {
+    match ex.kind {
+        case hir.HirExpressionKind.Await let inner {
+            kevents.append(make_kbody_event(sem_kernel.KernelBodyEventKind.AsyncConstruct, caller_def, "await", hmod.types.unit, ex.span))
+            pevents.append(empty_purity_event(sem_kernel.PurityEventKind.AwaitOrYield, "await", false, false, ex.span))
+            collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, inner, mut kevents, mut pevents, mut edges)
+        }
+        case hir.HirExpressionKind.ReturnAwait let inner {
+            kevents.append(make_kbody_event(sem_kernel.KernelBodyEventKind.AsyncConstruct, caller_def, "return_await", hmod.types.unit, ex.span))
+            pevents.append(empty_purity_event(sem_kernel.PurityEventKind.AwaitOrYield, "return_await", false, false, ex.span))
+            collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, inner, mut kevents, mut pevents, mut edges)
+        }
+        case hir.HirExpressionKind.Yield let inner {
+            kevents.append(make_kbody_event(sem_kernel.KernelBodyEventKind.AsyncConstruct, caller_def, "yield", hmod.types.unit, ex.span))
+            pevents.append(empty_purity_event(sem_kernel.PurityEventKind.AwaitOrYield, "yield", false, false, ex.span))
+            collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, inner, mut kevents, mut pevents, mut edges)
+        }
+        case hir.HirExpressionKind.Throw let val {
+            kevents.append(make_kbody_event(sem_kernel.KernelBodyEventKind.RecoveryHandler, caller_def, "throw", hmod.types.unit, ex.span))
+            collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, val, mut kevents, mut pevents, mut edges)
+        }
+        case hir.HirExpressionKind.Assign let target, source {
+            let hir.HirExpression ∪ none tex ← hir.module_expr(hmod, target) ⊥ null
+            mut bool is_mut_arg ← false
 
-    # Check callable purity on every function marked pure/readonly/static.
-    for from hmod.items let item {
-        match item.kind {
-            case hir.HirItemKind.Function let fn_data {
-                if fn_data.is_pure or fn_data.is_readonly {
-                    let sem_kernel.PurityCallableFact pfact ← sem_kernel.PurityCallableFact { def_id ← item.def_id, name ← sym_text(hmod.interner, fn_data.name), is_pure ← fn_data.is_pure, is_readonly ← fn_data.is_readonly, is_async ← fn_data.is_async, is_generator ← fn_data.is_generator, is_capturing ← false, is_closure ← false, coerced_pure ← false, is_interface_method ← false, has_mut_param ← false, closure_depth ← 0, span ← item.span }
-                    sem_kernel.check_callable_purity(pfact, [], [], mut sink)
+            if tex ⊭ none {
+                match tex.kind {
+                    case hir.HirExpressionKind.Path let tdef then is_mut_arg ← mut_param_defs.get(tdef.raw) ⊭ none
+                    default {}
                 }
             }
+
+            let sem_kernel.PurityEventKind pk_kind ← when is_mut_arg then sem_kernel.PurityEventKind.MutateArg else sem_kernel.PurityEventKind.MutatePlace
+            pevents.append(empty_purity_event(pk_kind, "assign", false, false, ex.span))
+            collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, source, mut kevents, mut pevents, mut edges)
+        }
+        default {}
+    }
+}
+
+fn collect_kernel_body_expr(hir.HirModule hmod, ids.DefId caller_def, map<u32, bool> fn_is_pure, map<u32, bool> fn_is_readonly, map<u32, string> fn_names, map<u32, bool> mut_param_defs, hir.HirExprId expr_id, mut list<sem_kernel.KernelBodyEvent> kevents, mut list<sem_kernel.PurityEvent> pevents, mut list<sem_kernel.CallEdge> edges) → void {
+    let hir.HirExpression ∪ none ex ← hir.module_expr(hmod, expr_id) ⊥ null
+
+    if ex ⊨ none then return
+
+    match ex.kind {
+        case hir.HirExpressionKind.Call let callee_id, ?, args, ? {
+            collect_kernel_call_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, callee_id, args, ex.span, mut kevents, mut pevents, mut edges)
+        }
+        case hir.HirExpressionKind.MethodCall let recv, method_sym, ?, args, ? {
+            collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, recv, mut kevents, mut pevents, mut edges)
+
+            for from args let a {
+                collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, a.expr, mut kevents, mut pevents, mut edges)
+            }
+
+            pevents.append(empty_purity_event(sem_kernel.PurityEventKind.CallMethod, sym_text(hmod.interner, method_sym), false, false, ex.span))
+        }
+        case hir.HirExpressionKind.Binary let ?, lhs, rhs {
+            collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, lhs, mut kevents, mut pevents, mut edges)
+            collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, rhs, mut kevents, mut pevents, mut edges)
+        }
+        case hir.HirExpressionKind.Unary let ?, operand {
+            collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, operand, mut kevents, mut pevents, mut edges)
+        }
+        case hir.HirExpressionKind.If let cond, then_b, else_b {
+            collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, cond, mut kevents, mut pevents, mut edges)
+            collect_kernel_body_block(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, then_b, mut kevents, mut pevents, mut edges)
+
+            if else_b ⊭ none then collect_kernel_body_block(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, else_b, mut kevents, mut pevents, mut edges)
+        }
+        case hir.HirExpressionKind.BlockExpr let inner {
+            collect_kernel_body_block(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, inner, mut kevents, mut pevents, mut edges)
+        }
+        default {
+            collect_kernel_async_or_effect(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, ex, mut kevents, mut pevents, mut edges)
+        }
+    }
+}
+
+fn collect_kernel_body_block(hir.HirModule hmod, ids.DefId caller_def, map<u32, bool> fn_is_pure, map<u32, bool> fn_is_readonly, map<u32, string> fn_names, map<u32, bool> mut_param_defs, hir.HirBlockId blk_id, mut list<sem_kernel.KernelBodyEvent> kevents, mut list<sem_kernel.PurityEvent> pevents, mut list<sem_kernel.CallEdge> edges) → void {
+    let hir.HirBlock ∪ none blk ← hir.module_block(hmod, blk_id) ⊥ null
+
+    if blk ⊨ none then return
+
+    for from blk.stmts let st_id {
+        let hir.HirStatement ∪ none st ← hir.module_stmt(hmod, st_id) ⊥ null
+
+        if st ⊨ none then continue
+
+        match st.kind {
+            case hir.HirStatementKind.Local let loc {
+                if loc.init ⊭ none then collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, loc.init, mut kevents, mut pevents, mut edges)
+            }
+            case hir.HirStatementKind.Expr let eid {
+                collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, eid, mut kevents, mut pevents, mut edges)
+            }
+            case hir.HirStatementKind.Return let val {
+                if val ⊭ none then collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, val, mut kevents, mut pevents, mut edges)
+            }
             default {}
         }
     }
 
-    # Kernel legality & requirements run only when error-free (matches Rust lib.rs:829).
+    if blk.tail_expr ⊭ none {
+        collect_kernel_body_expr(hmod, caller_def, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, blk.tail_expr, mut kevents, mut pevents, mut edges)
+    }
+}
+
+fn def_list_contains(list<ids.DefId> defs, ids.DefId target) → bool {
+    for from defs let d {
+        if ids.def_id_equal(d, target) then return true
+    }
+
+    return false
+}
+
+fn collect_callees_for_def(list<sem_kernel.CallEdge> edges, ids.DefId owner) → list<ids.DefId> {
+    mut list<ids.DefId> out ← []
+
+    for from edges let e {
+        if ids.def_id_equal(e.caller, owner) then out.append(e.callee)
+    }
+
+    return out
+}
+
+fn build_kernel_requirements_report(AnalyzeOptions opts, list<sem_kernel.KernelCallableFact> callables, sem_kernel.KernelLegalityReport leg) → sem_kernel.KernelRequirementsReport {
+    let sem_kernel.ExecutionTarget target ← target_to_kernel_target(opts.target)
+    mut list<sem_kernel.KernelRequirement> kreqs ← []
+    let bool leg_has_err ← has_any_error(leg.errors)
+
+    for from callables let c {
+        if ¬ c.is_kernel then continue
+
+        let list<ids.DefId> callees ← collect_callees_for_def(leg.kernel_calls, c.def_id)
+        let bool is_rec ← def_list_contains(leg.recursive_kernels, c.def_id)
+        let sem_kernel.TargetRequirement tr ← sem_kernel.TargetRequirement { target ← target, admitted ← ¬ leg_has_err and ¬ is_rec, recursive ← is_rec, callees ← callees, widths ← [], failures ← [] }
+        kreqs.append(sem_kernel.KernelRequirement { def_id ← c.def_id, name ← c.name, tier ← sem_kernel.KernelTier.TierDefault, target_reports ← [tr], narrowing_guards ← [] })
+    }
+
+    mut sem_kernel.KernelRequirementsReport rep ← sem_kernel.KernelRequirementsReport { kernels ← kreqs, regions ← [] }
+    sem_kernel.propagate_recursion_to_requirements(mut rep, leg.recursive_kernels)
+    return rep
+}
+
+fn resolve_opt_type_ann(hir.HirModule hmod, hir.HirTypeAnnId ∪ none ann_id) → ids.TypeId ∪ none {
+    if ann_id ⊨ none then return null
+
+    let hir.HirTypeAnnotation ∪ none ann ← hir.module_type_ann(hmod, ann_id) ⊥ null
+
+    if ann ⊨ none then return null
+
+    return ann.ty
+}
+
+fn record_kernel_fn_flags(ids.DefId def_id, string fname, bool is_pub, hir.HirFunction fn_data, mut sem_kernel.ModuleFacts mod_facts, mut list<ids.DefId> authored_kernels) → void {
+    if fn_data.is_kernel {
+        mod_facts.kernels.append(sem_kernel.KernelFact { def_id ← def_id, name ← fname, is_public ← is_pub })
+        authored_kernels.append(def_id)
+    } elif ¬ fn_data.is_pure {
+        mod_facts.host_functions.append(def_id)
+    }
+}
+
+fn build_single_kernel_fn_fact(hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items, hir.HirItem item, hir.HirFunction fn_data, map<u32, bool> fn_is_pure, map<u32, bool> fn_is_readonly, map<u32, string> fn_names, mut list<sem_kernel.CallEdge> all_edges, mut sem_kernel.ModuleFacts mod_facts, mut list<ids.DefId> authored_kernels, mut sem_kernel.DiagnosticSink sink) → sem_kernel.KernelCallableFact {
+    let string fname ← sym_text(hmod.interner, fn_data.name)
+    let sem_decl.LoweredDeclRecord ∪ none rec ← find_decl_record(decl_items, item.def_id)
+    let bool is_pub ← rec ⊭ none and scope.visibility_tier_eq(rec.visibility, scope.vis_public())
+    mut list<sem_kernel.KernelParamFact> kparams ← []
+    mut map<u32, bool> mut_param_defs ← empty
+    mut bool has_mut_param ← false
+
+    for from fn_data.params let p {
+        let bool is_m ← p.mode ≡ hir.HirParamMode.Mut
+
+        if is_m {
+            has_mut_param ← true
+            mut_param_defs[p.def_id.raw] ← true
+        }
+
+        let ids.TypeId ∪ none pty ← resolve_opt_type_ann(hmod, p.ty)
+
+        if pty ⊭ none {
+            kparams.append(sem_kernel.KernelParamFact { name ← sym_text(hmod.interner, p.name), ty ← pty, is_mut ← is_m, span ← p.span })
+        }
+    }
+
+    mut list<sem_kernel.KernelBodyEvent> kevents ← []
+    mut list<sem_kernel.PurityEvent> pevents ← []
+
+    if fn_data.body ⊭ none {
+        collect_kernel_body_block(hmod, item.def_id, fn_is_pure, fn_is_readonly, fn_names, mut_param_defs, fn_data.body, mut kevents, mut pevents, mut all_edges)
+    }
+
+    if fn_data.is_async or fn_data.is_generator {
+        pevents.append(empty_purity_event(sem_kernel.PurityEventKind.AsyncPosture, fname, false, false, item.span))
+    }
+
+    if fn_data.is_pure or fn_data.is_readonly {
+        let sem_kernel.PurityCallableFact pfact ← sem_kernel.PurityCallableFact { def_id ← item.def_id, name ← fname, is_pure ← fn_data.is_pure, is_readonly ← fn_data.is_readonly, is_async ← fn_data.is_async, is_generator ← fn_data.is_generator, is_capturing ← false, is_closure ← false, coerced_pure ← false, is_interface_method ← false, has_mut_param ← has_mut_param, closure_depth ← 0, span ← item.span }
+        sem_kernel.check_callable_purity(pfact, pevents, [], mut sink)
+    }
+
+    record_kernel_fn_flags(item.def_id, fname, is_pub, fn_data, mut mod_facts, mut authored_kernels)
+    return sem_kernel.KernelCallableFact { def_id ← item.def_id, name ← fname, is_kernel ← fn_data.is_kernel, is_public ← is_pub, is_async ← fn_data.is_async, is_generator ← fn_data.is_generator, check_lane_abi ← fn_data.is_kernel, in_region ← false, params ← kparams, ret_ty ← resolve_opt_type_ann(hmod, fn_data.ret_ty), err_ty ← resolve_opt_type_ann(hmod, fn_data.err_ty), events ← kevents, span ← item.span }
+}
+
+fn run_kernel_pass(mut PassState ps, hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items, table.TypeTable types) → KernelPassOutput {
+    mut sem_kernel.DiagnosticSink sink ← sem_kernel.sink_new()
+    mut map<u32, bool> fn_is_pure ← empty
+    mut map<u32, bool> fn_is_readonly ← empty
+    mut map<u32, string> fn_names ← empty
+
+    for from hmod.items let item {
+        match item.kind {
+            case hir.HirItemKind.Function let fn_data {
+                fn_is_pure[item.def_id.raw] ← fn_data.is_pure
+                fn_is_readonly[item.def_id.raw] ← fn_data.is_readonly
+                fn_names[item.def_id.raw] ← sym_text(hmod.interner, fn_data.name)
+            }
+            default {}
+        }
+    }
+
+    mut list<sem_kernel.KernelCallableFact> callables ← []
+    mut sem_kernel.ModuleFacts mod_facts ← sem_kernel.module_facts_new()
+    mut list<sem_kernel.CallEdge> all_edges ← []
+    mut list<ids.DefId> authored_kernels ← []
+
+    for from hmod.items let item {
+        match item.kind {
+            case hir.HirItemKind.Function let fn_data {
+                callables.append(build_single_kernel_fn_fact(hmod, decl_items, item, fn_data, fn_is_pure, fn_is_readonly, fn_names, mut all_edges, mut mod_facts, mut authored_kernels, mut sink))
+            }
+            default {}
+        }
+    }
+
     mut sem_kernel.KernelLegalityReport ∪ none legality ← null
-    let sem_kernel.KernelRequirementsReport ∪ none reqs ← null
+    mut sem_kernel.KernelRequirementsReport ∪ none reqs ← null
 
     if ¬ ps.has_errors_flag {
-        let sem_kernel.KernelLegalityReport leg ← sem_kernel.check_kernel_legality(types, kfacts.callables, kfacts.mod_facts, [], span_mod.span_default())
+        let sem_kernel.KernelLegalityReport leg ← sem_kernel.check_kernel_legality(types, callables, mod_facts, [], span_mod.span_default())
         legality ← leg
-        let sem_kernel.ExecutionTarget ? ← target_to_kernel_target(ps.options.target)
+        let sem_kernel.KernelRequirementsReport built_reqs ← build_kernel_requirements_report(ps.options, callables, leg)
+        reqs ← built_reqs
         record_diags(mut ps, leg.errors)
         record_diags(mut ps, leg.warnings)
+        record_diags(mut ps, sem_kernel.project_language_errors(built_reqs))
+        record_diags(mut ps, sem_kernel.project_performance_warnings(built_reqs, authored_kernels))
     }
 
     record_diags(mut ps, sink.errors)
@@ -1151,6 +2557,9 @@ fn collect_used_defs_in_expr(hir.HirModule hmod, hir.HirExprId expr_id, mut map<
         case hir.HirExpressionKind.Tuple let elems {
             collect_used_in_expr_list(hmod, elems, mut used)
         }
+        case hir.HirExpressionKind.Panic let msg {
+            collect_used_defs_in_expr(hmod, msg, mut used)
+        }
         default {}
     }
 }
@@ -1164,6 +2573,23 @@ fn stmt_is_terminator(hir.HirStatement st) → bool {
     }
 }
 
+fn collect_used_defs_in_stmt(hir.HirModule hmod, hir.HirStatement st, mut map<u32, bool> used) → void {
+    match st.kind {
+        case hir.HirStatementKind.Local let loc {
+            if loc.init ⊭ none then collect_used_defs_in_expr(hmod, loc.init, mut used)
+        }
+        case hir.HirStatementKind.Expr let expr_id then collect_used_defs_in_expr(hmod, expr_id, mut used)
+        case hir.HirStatementKind.Return let val {
+            if val ⊭ none then collect_used_defs_in_expr(hmod, val, mut used)
+        }
+        case hir.HirStatementKind.ReturnThread let val {
+            if val ⊭ none then collect_used_defs_in_expr(hmod, val, mut used)
+        }
+        case hir.HirStatementKind.IncDec let target, ? then collect_used_defs_in_expr(hmod, target, mut used)
+        default {}
+    }
+}
+
 fn collect_used_defs_in_block(hir.HirModule hmod, hir.HirBlockId blk_id, mut map<u32, bool> used) → void {
     let hir.HirBlock ∪ none blk ← hir.module_block(hmod, blk_id) ⊥ null
 
@@ -1172,22 +2598,7 @@ fn collect_used_defs_in_block(hir.HirModule hmod, hir.HirBlockId blk_id, mut map
     for from blk.stmts let st_id {
         let hir.HirStatement ∪ none st ← hir.module_stmt(hmod, st_id) ⊥ null
 
-        if st ⊨ none then continue
-
-        match st.kind {
-            case hir.HirStatementKind.Local let loc {
-                let hir.HirExprId ∪ none init_e ← loc.init
-
-                if init_e ⊭ none then collect_used_defs_in_expr(hmod, init_e, mut used)
-            }
-            case hir.HirStatementKind.Expr let expr_id {
-                collect_used_defs_in_expr(hmod, expr_id, mut used)
-            }
-            case hir.HirStatementKind.Return let val {
-                if val ⊭ none then collect_used_defs_in_expr(hmod, val, mut used)
-            }
-            default {}
-        }
+        if st ⊭ none then collect_used_defs_in_stmt(hmod, st, mut used)
     }
 
     let hir.HirExprId ∪ none tail ← blk.tail_expr
@@ -1195,7 +2606,265 @@ fn collect_used_defs_in_block(hir.HirModule hmod, hir.HirBlockId blk_id, mut map
     if tail ⊭ none then collect_used_defs_in_expr(hmod, tail, mut used)
 }
 
-fn lint_local_binding(mut PassState ps, hir.HirModule hmod, hir.HirLocal loc, span_mod.Span st_span, map<u32, bool> used, mut LintCheckReport rep, mut map<string, bool> scope_names) → void {
+fn collect_ast_used_in_if_body(ast.AstStore ast_store, symbol.Interner interner, ast.IfBody body, mut map<string, bool> used_names) → void {
+    match body {
+        case BodyBlock let blk {
+            collect_ast_used_in_block(ast_store, interner, blk, mut used_names)
+        }
+        case BodyThen let sid {
+            collect_ast_used_in_stmt(ast_store, interner, sid, mut used_names)
+        }
+    }
+}
+
+fn collect_ast_used_in_expr_list(ast.AstStore ast_store, symbol.Interner interner, list<SynExprId> exprs, mut map<string, bool> used_names) → void {
+    for from exprs let eid {
+        collect_ast_used_in_expr(ast_store, interner, eid, mut used_names)
+    }
+}
+
+fn collect_ast_used_in_assign(ast.AstStore ast_store, symbol.Interner interner, SynExprId target, SynExprId value, SynExprId ∪ none rec, mut map<string, bool> used_names) → void {
+    collect_ast_used_in_expr(ast_store, interner, value, mut used_names)
+
+    if rec ⊭ none then collect_ast_used_in_expr(ast_store, interner, rec, mut used_names)
+
+    let ast.ExprNode ∪ none tnode ← ast_expr_opt(ast_store, target)
+
+    if tnode ⊨ none then return
+
+    match tnode.kind {
+        case MemberExpr let obj, ?, ?, ? then collect_ast_used_in_expr(ast_store, interner, obj, mut used_names)
+        case IndexExpr let obj, idx {
+            collect_ast_used_in_expr(ast_store, interner, obj, mut used_names)
+            collect_ast_used_in_expr(ast_store, interner, idx, mut used_names)
+        }
+        default {}
+    }
+}
+
+fn collect_ast_used_in_expr_containers(ast.AstStore ast_store, symbol.Interner interner, ast.ExprKind kind, mut map<string, bool> used_names) → void {
+    match kind {
+        case ParenExpr let inner then collect_ast_used_in_expr(ast_store, interner, inner, mut used_names)
+        case AscribeExpr let inner, ? then collect_ast_used_in_expr(ast_store, interner, inner, mut used_names)
+        case ConversionExpr let inner, ?, ?, rec {
+            collect_ast_used_in_expr(ast_store, interner, inner, mut used_names)
+
+            if rec ⊭ none then collect_ast_used_in_expr(ast_store, interner, rec, mut used_names)
+        }
+        case FormatExpr let value, ?, ? then collect_ast_used_in_expr(ast_store, interner, value, mut used_names)
+        case TypeCheckExpr let ?, ?, inner, ? then collect_ast_used_in_expr(ast_store, interner, inner, mut used_names)
+        case YieldExpr let inner then collect_ast_used_in_expr(ast_store, interner, inner, mut used_names)
+        case CallDefaultExpr let call_e, def_e {
+            collect_ast_used_in_expr(ast_store, interner, call_e, mut used_names)
+            collect_ast_used_in_expr(ast_store, interner, def_e, mut used_names)
+        }
+        case TrapExpr let body then collect_ast_used_in_block(ast_store, interner, body, mut used_names)
+        case RangeExpr let start, ?, ?, end, step, ? {
+            collect_ast_used_in_expr(ast_store, interner, start, mut used_names)
+            collect_ast_used_in_expr(ast_store, interner, end, mut used_names)
+
+            if step ⊭ none then collect_ast_used_in_expr(ast_store, interner, step, mut used_names)
+        }
+        default then collect_ast_used_in_expr_agg(ast_store, interner, kind, mut used_names)
+    }
+}
+
+fn collect_ast_used_in_array_elems(ast.AstStore ast_store, symbol.Interner interner, list<ast.ArrayElement> elems, mut map<string, bool> used_names) → void {
+    for from elems let el {
+        match el {
+            case ast.ArrayElement.ElemExpr let ?, eid then collect_ast_used_in_expr(ast_store, interner, eid, mut used_names)
+            case ast.ArrayElement.ElemSpread let ?, eid then collect_ast_used_in_expr(ast_store, interner, eid, mut used_names)
+            default {}
+        }
+    }
+}
+
+fn collect_ast_used_in_expr_agg(ast.AstStore ast_store, symbol.Interner interner, ast.ExprKind kind, mut map<string, bool> used_names) → void {
+    match kind {
+        case ArrayExpr let elems then collect_ast_used_in_array_elems(ast_store, interner, elems, mut used_names)
+        case TupleExpr let ?, elems then collect_ast_used_in_expr_list(ast_store, interner, elems, mut used_names)
+        case ObjectExpr let fields {
+            for from fields let f {
+                if f.value ⊭ none then collect_ast_used_in_expr(ast_store, interner, f.value, mut used_names)
+            }
+        }
+        case ClosureExpr let ?, ?, ?, ?, ?, ?, ?, body {
+            match body {
+                case ClosureExprBody let eid then collect_ast_used_in_expr(ast_store, interner, eid, mut used_names)
+                case ClosureBlockBody let blk then collect_ast_used_in_block(ast_store, interner, blk, mut used_names)
+            }
+        }
+        default {}
+    }
+}
+
+fn collect_ast_used_in_expr(ast.AstStore ast_store, symbol.Interner interner, SynExprId expr_id, mut map<string, bool> used_names) → void {
+    let ast.ExprNode ∪ none node ← ast_expr_opt(ast_store, expr_id)
+
+    if node ⊨ none then return
+
+    match node.kind {
+        case IdentExpr let ident {
+            let string nm ← sym_text(interner, ident.name)
+
+            if nm ≢ "" then used_names[nm] ← true
+        }
+        case BinaryExpr let ?, lhs, rhs {
+            collect_ast_used_in_expr(ast_store, interner, lhs, mut used_names)
+            collect_ast_used_in_expr(ast_store, interner, rhs, mut used_names)
+        }
+        case UnaryExpr let ?, operand then collect_ast_used_in_expr(ast_store, interner, operand, mut used_names)
+        case TernaryExpr let cond, then_e, else_e {
+            collect_ast_used_in_expr(ast_store, interner, cond, mut used_names)
+            collect_ast_used_in_expr(ast_store, interner, then_e, mut used_names)
+            collect_ast_used_in_expr(ast_store, interner, else_e, mut used_names)
+        }
+        case CallExpr let callee, ?, args {
+            collect_ast_used_in_expr(ast_store, interner, callee, mut used_names)
+
+            for from args let a {
+                collect_ast_used_in_expr(ast_store, interner, a.value, mut used_names)
+            }
+        }
+        case MemberExpr let obj, ?, ?, ? then collect_ast_used_in_expr(ast_store, interner, obj, mut used_names)
+        case IndexExpr let obj, idx {
+            collect_ast_used_in_expr(ast_store, interner, obj, mut used_names)
+            collect_ast_used_in_expr(ast_store, interner, idx, mut used_names)
+        }
+        case AssignExpr let ?, target, value, ?, rec, ? then collect_ast_used_in_assign(ast_store, interner, target, value, rec, mut used_names)
+        default then collect_ast_used_in_expr_containers(ast_store, interner, node.kind, mut used_names)
+    }
+}
+
+fn collect_ast_used_in_opt_catch(ast.AstStore ast_store, symbol.Interner interner, ast.CatchClause ∪ none catch_c, mut map<string, bool> used_names) → void {
+    if catch_c ⊭ none then collect_ast_used_in_block(ast_store, interner, catch_c.body, mut used_names)
+}
+
+fn collect_ast_used_in_opt_default(ast.AstStore ast_store, symbol.Interner interner, ast.DefaultCase ∪ none def_c, mut map<string, bool> used_names) → void {
+    if def_c ⊭ none then collect_ast_used_in_if_body(ast_store, interner, def_c.body, mut used_names)
+}
+
+fn collect_ast_used_in_match(ast.AstStore ast_store, symbol.Interner interner, list<SynExprId> subjects, list<ast.MatchArm> arms, ast.DefaultCase ∪ none def_c, mut map<string, bool> used_names) → void {
+    collect_ast_used_in_expr_list(ast_store, interner, subjects, mut used_names)
+
+    for from arms let arm {
+        collect_ast_used_in_if_body(ast_store, interner, arm.body, mut used_names)
+    }
+
+    collect_ast_used_in_opt_default(ast_store, interner, def_c, mut used_names)
+}
+
+fn collect_ast_used_in_switch(ast.AstStore ast_store, symbol.Interner interner, SynExprId expr_id, list<ast.SwitchCase> cases, ast.DefaultCase ∪ none def_c, ast.CatchClause ∪ none catch_c, mut map<string, bool> used_names) → void {
+    collect_ast_used_in_expr(ast_store, interner, expr_id, mut used_names)
+
+    for from cases let c {
+        collect_ast_used_in_expr_list(ast_store, interner, c.values, mut used_names)
+        collect_ast_used_in_if_body(ast_store, interner, c.body, mut used_names)
+    }
+
+    collect_ast_used_in_opt_default(ast_store, interner, def_c, mut used_names)
+    collect_ast_used_in_opt_catch(ast_store, interner, catch_c, mut used_names)
+}
+
+fn collect_ast_used_in_for(ast.AstStore ast_store, symbol.Interner interner, list<ast.ForClause> clauses, ast.ForGuard ∪ none guard, SynExprId ∪ none filter, ast.IfBody body, ast.CatchClause ∪ none catch_c, mut map<string, bool> used_names) → void {
+    for from clauses let cl {
+        collect_ast_used_in_expr_list(ast_store, interner, cl.sources, mut used_names)
+    }
+
+    if guard ⊭ none then collect_ast_used_in_expr(ast_store, interner, guard.cond, mut used_names)
+
+    if filter ⊭ none then collect_ast_used_in_expr(ast_store, interner, filter, mut used_names)
+
+    collect_ast_used_in_if_body(ast_store, interner, body, mut used_names)
+    collect_ast_used_in_opt_catch(ast_store, interner, catch_c, mut used_names)
+}
+
+fn collect_ast_used_in_stmt_extras(ast.AstStore ast_store, symbol.Interner interner, ast.StmtKind kind, mut map<string, bool> used_names) → void {
+    match kind {
+        case MatchStmt let ?, subjects, arms, def_c then collect_ast_used_in_match(ast_store, interner, subjects, arms, def_c, mut used_names)
+        case SwitchStmt let expr_id, cases, def_c, catch_c then collect_ast_used_in_switch(ast_store, interner, expr_id, cases, def_c, catch_c, mut used_names)
+        case GuardStmt let clauses {
+            for from clauses let cl {
+                collect_ast_used_in_expr(ast_store, interner, cl.cond, mut used_names)
+                collect_ast_used_in_if_body(ast_store, interner, cl.body, mut used_names)
+            }
+        }
+        case DoStmt let ?, ?, body, catch_c {
+            collect_ast_used_in_block(ast_store, interner, body, mut used_names)
+            collect_ast_used_in_opt_catch(ast_store, interner, catch_c, mut used_names)
+        }
+        case ForStmt let clauses, ?, ?, ?, ?, guard, filter, body, catch_c then collect_ast_used_in_for(ast_store, interner, clauses, guard, filter, body, catch_c, mut used_names)
+        case DeclStmt let did {
+            let ast.DeclNode ∪ none dnode ← ast_decl_opt(ast_store, did)
+
+            if dnode ⊨ none then return
+
+            match dnode.kind {
+                case VarDecl let ?, ?, ?, ?, init, ? {
+                    if init ⊭ none then collect_ast_used_in_expr(ast_store, interner, init, mut used_names)
+                }
+                default {}
+            }
+        }
+        default {}
+    }
+}
+
+fn collect_ast_used_in_else(ast.AstStore ast_store, symbol.Interner interner, ast.ElseClause ∪ none else_c, mut map<string, bool> used_names) → void {
+    if else_c ⊨ none then return
+
+    match else_c {
+        case ElseBlock let eblk, ecatch, ? {
+            collect_ast_used_in_block(ast_store, interner, eblk, mut used_names)
+            collect_ast_used_in_opt_catch(ast_store, interner, ecatch, mut used_names)
+        }
+        case ElseStmt let esid, ecatch, ? {
+            collect_ast_used_in_stmt(ast_store, interner, esid, mut used_names)
+            collect_ast_used_in_opt_catch(ast_store, interner, ecatch, mut used_names)
+        }
+    }
+}
+
+fn collect_ast_used_in_stmt(ast.AstStore ast_store, symbol.Interner interner, SynStmtId st_id, mut map<string, bool> used_names) → void {
+    let ast.StmtNode ∪ none node ← ast_stmt_opt(ast_store, st_id)
+
+    if node ⊨ none then return
+
+    match node.kind {
+        case BlockStmtNode let blk then collect_ast_used_in_block(ast_store, interner, blk, mut used_names)
+        case ExprStmt let eid then collect_ast_used_in_expr(ast_store, interner, eid, mut used_names)
+        case IncDecStmt let tid, ? then collect_ast_used_in_expr(ast_store, interner, tid, mut used_names)
+        case ReturnStmt let val {
+            if val ⊭ none then collect_ast_used_in_expr(ast_store, interner, val, mut used_names)
+        }
+        case ReturnThreadStmt let val {
+            if val ⊭ none then collect_ast_used_in_expr(ast_store, interner, val, mut used_names)
+        }
+        case ThrowStmt let val then collect_ast_used_in_expr(ast_store, interner, val, mut used_names)
+        case PanicStmt let val then collect_ast_used_in_expr(ast_store, interner, val, mut used_names)
+        case AssertStmt let cond, msg {
+            collect_ast_used_in_expr(ast_store, interner, cond, mut used_names)
+
+            if msg ⊭ none then collect_ast_used_in_expr(ast_store, interner, msg, mut used_names)
+        }
+        case OutputStmt let ?, ?, args then collect_ast_used_in_expr_list(ast_store, interner, args, mut used_names)
+        case IfStmt let cond, then_b, catch_c, else_c {
+            collect_ast_used_in_expr(ast_store, interner, cond, mut used_names)
+            collect_ast_used_in_if_body(ast_store, interner, then_b, mut used_names)
+            collect_ast_used_in_opt_catch(ast_store, interner, catch_c, mut used_names)
+            collect_ast_used_in_else(ast_store, interner, else_c, mut used_names)
+        }
+        default then collect_ast_used_in_stmt_extras(ast_store, interner, node.kind, mut used_names)
+    }
+}
+
+fn collect_ast_used_in_block(ast.AstStore ast_store, symbol.Interner interner, ast.BlockStmt blk, mut map<string, bool> used_names) → void {
+    for from blk.statements let st_id {
+        collect_ast_used_in_stmt(ast_store, interner, st_id, mut used_names)
+    }
+}
+
+fn lint_local_binding(mut PassState ps, hir.HirModule hmod, hir.HirLocal loc, span_mod.Span st_span, map<u32, bool> used, map<string, bool> ast_used_names, mut LintCheckReport rep, mut map<string, bool> scope_names) → void {
     let string lname ← sym_text(hmod.interner, loc.name)
 
     if lname ∈ ["", "?"] then return
@@ -1207,13 +2876,36 @@ fn lint_local_binding(mut PassState ps, hir.HirModule hmod, hir.HirLocal loc, sp
 
     scope_names[lname] ← true
 
-    if used.get(loc.def_id.raw) ⊨ none {
+    if used.get(loc.def_id.raw) ⊨ none and ast_used_names.get(lname) ⊨ none {
         rep.unused_binding_count ↑
         emit_analysis_diag(mut ps, "W0001", Analysis, Warning, st_span, [make_arg("name", lname)])
     }
 }
 
-fn lint_block(mut PassState ps, hir.HirModule hmod, hir.HirBlockId blk_id, map<u32, bool> used, mut LintCheckReport rep, mut map<string, bool> scope_names) → void {
+fn lint_nested_expr_blocks(mut PassState ps, hir.HirModule hmod, hir.HirExprId expr_id, map<u32, bool> used, map<string, bool> ast_used_names, mut LintCheckReport rep, map<string, bool> parent_scope) → void {
+    let hir.HirExpression ∪ none ex ← hir.module_expr(hmod, expr_id) ⊥ null
+
+    if ex ⊨ none then return
+
+    match ex.kind {
+        case hir.HirExpressionKind.If let ?, then_b, else_b {
+            mut map<string, bool> then_scope ← copy parent_scope
+            lint_block(mut ps, hmod, then_b, used, ast_used_names, mut rep, mut then_scope)
+
+            if else_b ⊭ none {
+                mut map<string, bool> else_scope ← copy parent_scope
+                lint_block(mut ps, hmod, else_b, used, ast_used_names, mut rep, mut else_scope)
+            }
+        }
+        case hir.HirExpressionKind.BlockExpr let inner {
+            mut map<string, bool> inner_scope ← copy parent_scope
+            lint_block(mut ps, hmod, inner, used, ast_used_names, mut rep, mut inner_scope)
+        }
+        default {}
+    }
+}
+
+fn lint_block(mut PassState ps, hir.HirModule hmod, hir.HirBlockId blk_id, map<u32, bool> used, map<string, bool> ast_used_names, mut LintCheckReport rep, mut map<string, bool> scope_names) → void {
     let hir.HirBlock ∪ none blk ← hir.module_block(hmod, blk_id) ⊥ null
 
     if blk ⊨ none then return
@@ -1233,7 +2925,10 @@ fn lint_block(mut PassState ps, hir.HirModule hmod, hir.HirBlockId blk_id, map<u
 
         match st.kind {
             case hir.HirStatementKind.Local let loc {
-                lint_local_binding(mut ps, hmod, loc, st.span, used, mut rep, mut scope_names)
+                lint_local_binding(mut ps, hmod, loc, st.span, used, ast_used_names, mut rep, mut scope_names)
+            }
+            case hir.HirStatementKind.Expr let eid {
+                lint_nested_expr_blocks(mut ps, hmod, eid, used, ast_used_names, mut rep, scope_names)
             }
             default {}
         }
@@ -1283,7 +2978,7 @@ fn warn_unused_private_funcs(mut PassState ps, hir.HirModule hmod, list<sem_decl
     }
 }
 
-fn lint_function_item(mut PassState ps, hir.HirModule hmod, hir.HirItem item, map<u32, bool> used, mut LintCheckReport rep) → void {
+fn lint_function_item(mut PassState ps, ast.AstStore ast_store, hir.HirModule hmod, hir.HirItem item, list<sem_decl.PendingBody> pending_bodies, map<u32, bool> used, mut LintCheckReport rep) → void {
     match item.kind {
         case hir.HirItemKind.Function let fn_data {
             let hir.HirBlockId ∪ none body_id ← fn_data.body
@@ -1300,13 +2995,20 @@ fn lint_function_item(mut PassState ps, hir.HirModule hmod, hir.HirItem item, ma
                 }
             }
 
-            lint_block(mut ps, hmod, body_id, used, mut rep, mut scope_names)
+            mut map<string, bool> ast_used_names ← empty
+            let sem_decl.PendingBody ∪ none pb ← find_pending_body_for_def(pending_bodies, item.def_id)
+
+            if pb ⊭ none and pb.block ⊭ none {
+                collect_ast_used_in_block(ast_store, hmod.interner, pb.block, mut ast_used_names)
+            }
+
+            lint_block(mut ps, hmod, body_id, used, ast_used_names, mut rep, mut scope_names)
         }
         default {}
     }
 }
 
-fn run_lint_pass(mut PassState ps, hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items) → LintCheckReport {
+fn run_lint_pass(ast.AstStore ast_store, hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items, list<sem_decl.PendingBody> pending_bodies, ast.BlockStmt ∪ none entry_block, mut PassState ps) → LintCheckReport {
     mut LintCheckReport rep ← empty_lint_report()
 
     if ¬ ps.options.lint then return rep
@@ -1315,7 +3017,20 @@ fn run_lint_pass(mut PassState ps, hir.HirModule hmod, list<sem_decl.LoweredDecl
     warn_unused_private_funcs(mut ps, hmod, decl_items, used, mut rep)
 
     for from hmod.items let item {
-        lint_function_item(mut ps, hmod, item, used, mut rep)
+        lint_function_item(mut ps, ast_store, hmod, item, pending_bodies, used, mut rep)
+    }
+
+    let hir.HirBlockId ∪ none entry_id ← hmod.entry
+
+    if entry_id ⊭ none {
+        mut map<string, bool> entry_scope ← empty
+        mut map<string, bool> entry_ast_used ← empty
+
+        if entry_block ⊭ none {
+            collect_ast_used_in_block(ast_store, hmod.interner, entry_block, mut entry_ast_used)
+        }
+
+        lint_block(mut ps, hmod, entry_id, used, entry_ast_used, mut rep, mut entry_scope)
     }
 
     mark_pass(mut ps, "lint")
@@ -1329,24 +3044,6 @@ fn run_lint_pass(mut PassState ps, hir.HirModule hmod, list<sem_decl.LoweredDecl
 
 fn is_arena_boundary_prim(table.Primitive prim) → bool {
     return table.primitive_canonical_name(prim) ∈ ["vacuum", "numquam", "bivalens", "numerus", "signatus", "insignatus", "fractus"]
-}
-
-fn parse_u32_simple(string text) → u32 ∪ none {
-    if text ≡ "" then return null
-
-    let list<b8> raw ↤ text
-    mut u32 acc ← 0
-
-    for exclusive raw.length() let i {
-        let u8 b ↤ raw[sidx(i)]
-
-        if b ≺ 48 or b ≻ 57 then return null
-
-        let u32 digit ↤ (b - 48) ⊥ 0
-        acc ← acc * 10 + digit
-    }
-
-    return acc
 }
 
 fn is_arena_width_key(string wkey) → bool {
@@ -1431,14 +3128,6 @@ fn check_arena_function(mut PassState ps, hir.HirModule hmod, table.TypeTable ty
     }
 }
 
-fn find_decl_record(list<sem_decl.LoweredDeclRecord> decl_items, ids.DefId target) → sem_decl.LoweredDeclRecord ∪ none {
-    for from decl_items let rec {
-        if ids.def_id_equal(rec.def_id, target) then return rec
-    }
-
-    return null
-}
-
 fn run_arena_pass(mut PassState ps, hir.HirModule hmod, table.TypeTable types, list<sem_decl.LoweredDeclRecord> decl_items) → ArenaCheckReport {
     mut ArenaCheckReport rep ← empty_arena_report()
 
@@ -1467,16 +3156,197 @@ fn run_arena_pass(mut PassState ps, hir.HirModule hmod, table.TypeTable types, l
 # Mirrors crates/radix-semantic-passes/src/passes/statics.rs
 # =========================================================================
 
-fn expr_refs_def(hir.HirModule hmod, hir.HirExprId expr_id, ids.DefId target_def) → bool {
+fn collect_hir_stmt_def_refs(hir.HirModule hmod, hir.HirStatement st, mut list<u32> refs) → void {
+    match st.kind {
+        case hir.HirStatementKind.Local let loc {
+            if loc.init ⊭ none then collect_hir_expr_def_refs(hmod, loc.init, mut refs)
+        }
+        case hir.HirStatementKind.Expr let eid then collect_hir_expr_def_refs(hmod, eid, mut refs)
+        case hir.HirStatementKind.Return let val {
+            if val ⊭ none then collect_hir_expr_def_refs(hmod, val, mut refs)
+        }
+        case hir.HirStatementKind.ReturnThread let val {
+            if val ⊭ none then collect_hir_expr_def_refs(hmod, val, mut refs)
+        }
+        case hir.HirStatementKind.IncDec let tid, ? then collect_hir_expr_def_refs(hmod, tid, mut refs)
+        default {}
+    }
+}
+
+fn collect_hir_block_def_refs(hir.HirModule hmod, hir.HirBlockId blk_id, mut list<u32> refs) → void {
+    let hir.HirBlock ∪ none blk ← hir.module_block(hmod, blk_id) ⊥ null
+
+    if blk ⊨ none then return
+
+    for from blk.stmts let st_id {
+        let hir.HirStatement ∪ none st ← hir.module_stmt(hmod, st_id) ⊥ null
+
+        if st ⊭ none then collect_hir_stmt_def_refs(hmod, st, mut refs)
+    }
+
+    if blk.tail_expr ⊭ none then collect_hir_expr_def_refs(hmod, blk.tail_expr, mut refs)
+}
+
+fn collect_hir_expr_def_refs_more(hir.HirModule hmod, hir.HirExpressionKind kind, mut list<u32> refs) → void {
+    match kind {
+        case hir.HirExpressionKind.Conversion let src, ?, ?, rec {
+            collect_hir_expr_def_refs(hmod, src, mut refs)
+
+            if rec ⊭ none then collect_hir_expr_def_refs(hmod, rec, mut refs)
+        }
+        case hir.HirExpressionKind.Ascribe let src, ? then collect_hir_expr_def_refs(hmod, src, mut refs)
+        case hir.HirExpressionKind.Throw let val then collect_hir_expr_def_refs(hmod, val, mut refs)
+        case hir.HirExpressionKind.Panic let msg then collect_hir_expr_def_refs(hmod, msg, mut refs)
+        case hir.HirExpressionKind.Await let inner then collect_hir_expr_def_refs(hmod, inner, mut refs)
+        case hir.HirExpressionKind.ReturnAwait let inner then collect_hir_expr_def_refs(hmod, inner, mut refs)
+        case hir.HirExpressionKind.Yield let inner then collect_hir_expr_def_refs(hmod, inner, mut refs)
+        case hir.HirExpressionKind.Assert let cond, msg {
+            collect_hir_expr_def_refs(hmod, cond, mut refs)
+
+            if msg ⊭ none then collect_hir_expr_def_refs(hmod, msg, mut refs)
+        }
+        case hir.HirExpressionKind.If let cond, then_b, else_b {
+            collect_hir_expr_def_refs(hmod, cond, mut refs)
+            collect_hir_block_def_refs(hmod, then_b, mut refs)
+
+            if else_b ⊭ none then collect_hir_block_def_refs(hmod, else_b, mut refs)
+        }
+        case hir.HirExpressionKind.BlockExpr let inner then collect_hir_block_def_refs(hmod, inner, mut refs)
+        case hir.HirExpressionKind.Array let elems {
+            for from elems let el {
+                collect_hir_expr_def_refs(hmod, el, mut refs)
+            }
+        }
+        case hir.HirExpressionKind.Tuple let elems {
+            for from elems let el {
+                collect_hir_expr_def_refs(hmod, el, mut refs)
+            }
+        }
+        default {}
+    }
+}
+
+fn collect_hir_expr_def_refs(hir.HirModule hmod, hir.HirExprId expr_id, mut list<u32> refs) → void {
     let hir.HirExpression ∪ none ex ← hir.module_expr(hmod, expr_id) ⊥ null
 
-    if ex ⊨ none then return false
+    if ex ⊨ none then return
 
     match ex.kind {
-        case hir.HirExpressionKind.Path let def_id then return ids.def_id_equal(def_id, target_def)
-        case hir.HirExpressionKind.Binary let ?, lhs, rhs then return expr_refs_def(hmod, lhs, target_def) or expr_refs_def(hmod, rhs, target_def)
-        case hir.HirExpressionKind.Unary let ?, operand then return expr_refs_def(hmod, operand, target_def)
-        default then return false
+        case hir.HirExpressionKind.Path let def_id {
+            if def_id.raw ∉ refs then refs.append(def_id.raw)
+        }
+        case hir.HirExpressionKind.Binary let ?, lhs, rhs {
+            collect_hir_expr_def_refs(hmod, lhs, mut refs)
+            collect_hir_expr_def_refs(hmod, rhs, mut refs)
+        }
+        case hir.HirExpressionKind.Unary let ?, operand then collect_hir_expr_def_refs(hmod, operand, mut refs)
+        case hir.HirExpressionKind.Call let callee, ?, args, ? {
+            collect_hir_expr_def_refs(hmod, callee, mut refs)
+
+            for from args let a {
+                collect_hir_expr_def_refs(hmod, a.expr, mut refs)
+            }
+        }
+        case hir.HirExpressionKind.MethodCall let recv, ?, ?, args, ? {
+            collect_hir_expr_def_refs(hmod, recv, mut refs)
+
+            for from args let a {
+                collect_hir_expr_def_refs(hmod, a.expr, mut refs)
+            }
+        }
+        case hir.HirExpressionKind.Field let target, ? then collect_hir_expr_def_refs(hmod, target, mut refs)
+        case hir.HirExpressionKind.Index let target, index {
+            collect_hir_expr_def_refs(hmod, target, mut refs)
+            collect_hir_expr_def_refs(hmod, index, mut refs)
+        }
+        case hir.HirExpressionKind.Assign let target, source {
+            collect_hir_expr_def_refs(hmod, target, mut refs)
+            collect_hir_expr_def_refs(hmod, source, mut refs)
+        }
+        default then collect_hir_expr_def_refs_more(hmod, ex.kind, mut refs)
+    }
+}
+
+fn static_dfs_has_cycle(u32 node, map<u32, list<u32>> deps, mut map<u32, u32> color) → bool {
+    let u32 state ← color.get(node) ⁇ 0
+
+    if state ≡ 1 then return true
+
+    if state ≡ 2 then return false
+
+    color[node] ← 1
+    let list<u32> ∪ none found ← deps.get(node)
+
+    if found ⊭ none {
+        for from found let nxt {
+            if static_dfs_has_cycle(nxt, deps, mut color) then return true
+        }
+    }
+
+    color[node] ← 2
+    return false
+}
+
+class StaticConstGraph {
+    mut map<u32, string> def_to_name
+    mut map<u32, span_mod.Span> def_to_span
+    mut map<u32, ids.DefId> def_to_id
+    mut list<u32> order
+    mut map<u32, list<u32>> deps
+}
+
+fn register_const_node(mut StaticConstGraph g, ids.DefId def_id, string cname, span_mod.Span sp, list<u32> refs) → void {
+    if def_id.raw ∉ g.order {
+        g.order.append(def_id.raw)
+    }
+
+    g.def_to_name[def_id.raw] ← cname
+    g.def_to_span[def_id.raw] ← sp
+    g.def_to_id[def_id.raw] ← def_id
+    g.deps[def_id.raw] ← refs
+}
+
+fn resolve_pending_const_deps(ast.AstStore ast_store, symbol.Interner interner, sem_decl.PendingBody pb, mut StaticConstGraph g) → void {
+    if pb.body_kind ≢ "var_init" or pb.init_expr ⊨ none then return
+
+    if g.def_to_name.get(pb.owner_def_id.raw) ⊨ none then return
+
+    mut map<string, bool> ref_names ← empty
+    collect_ast_used_in_expr(ast_store, interner, pb.init_expr, mut ref_names)
+    let list<u32> ∪ none existing ← g.deps.get(pb.owner_def_id.raw)
+    mut list<u32> dep_ids ← []
+
+    if existing ⊭ none {
+        dep_ids ← copy existing
+    }
+
+    for from g.order let other_raw {
+        let string other_name ← g.def_to_name.get(other_raw) ⁇ ""
+
+        if other_name ≢ "" and ref_names.get(other_name) ⊭ none and other_raw ∉ dep_ids {
+            dep_ids.append(other_raw)
+        }
+    }
+
+    g.deps[pb.owner_def_id.raw] ← dep_ids
+}
+
+fn check_hir_const_item(mut PassState ps, hir.HirModule hmod, hir.HirItem item, mut StaticCheckReport rep, mut StaticConstGraph g) → void {
+    match item.kind {
+        case hir.HirItemKind.Constant let cname, ?, value_id, is_mut {
+            let string name_text ← sym_text(hmod.interner, cname)
+
+            if is_mut {
+                rep.top_level_binding_errors ↑
+                emit_analysis_diag(mut ps, "E0310", Analysis, diagnostic.Severity.Error, item.span, [make_arg("name", name_text)])
+                return
+            }
+
+            mut list<u32> refs ← []
+            collect_hir_expr_def_refs(hmod, value_id, mut refs)
+            register_const_node(mut g, item.def_id, name_text, item.span, refs)
+        }
+        default {}
     }
 }
 
@@ -1495,35 +3365,37 @@ fn check_decl_top_level_binding(mut PassState ps, hir.HirModule hmod, sem_decl.L
     emit_analysis_diag(mut ps, "E0310", Analysis, diagnostic.Severity.Error, rec.span, [make_arg("name", name_text)])
 }
 
-fn run_statics_pass(mut PassState ps, hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items) → StaticCheckReport {
+fn run_statics_pass(ast.AstStore ast_store, hir.HirModule hmod, list<sem_decl.LoweredDeclRecord> decl_items, list<sem_decl.PendingBody> pending_bodies, mut PassState ps) → StaticCheckReport {
     mut StaticCheckReport rep ← empty_static_report()
+    mut StaticConstGraph g ← StaticConstGraph { def_to_name ← empty, def_to_span ← empty, def_to_id ← empty, order ← [], deps ← empty }
 
     for from decl_items let rec {
         check_decl_top_level_binding(mut ps, hmod, rec, mut rep)
+
+        if is_item_var(rec.kind) and rec.is_static_const and rec.name ⊭ none {
+            register_const_node(mut g, rec.def_id, sym_text(hmod.interner, rec.name), rec.span, [])
+        }
     }
 
     for from hmod.items let item {
-        match item.kind {
-            case hir.HirItemKind.Constant let cname, ?, value_id, is_mut {
-                let string name_text ← sym_text(hmod.interner, cname)
+        check_hir_const_item(mut ps, hmod, item, mut rep, mut g)
+    }
 
-                # Reject ordinary mutable/runtime top-level bindings (matches reject_top_level_bindings).
-                if is_mut {
-                    rep.top_level_binding_errors ↑
-                    emit_analysis_diag(mut ps, "E0310", Analysis, diagnostic.Severity.Error, item.span, [make_arg("name", name_text)])
-                    continue
-                }
+    for from pending_bodies let pb {
+        resolve_pending_const_deps(ast_store, hmod.interner, pb, mut g)
+    }
 
-                # Detect direct self-referential cyclic const initializer.
-                if expr_refs_def(hmod, value_id, item.def_id) {
-                    rep.cyclic_statics ↑
-                    emit_analysis_diag(mut ps, "E0774", Analysis, diagnostic.Severity.Error, item.span, [make_arg("reason", "cyclic_static_const"), make_arg("name", name_text)])
-                    continue
-                }
+    for from g.order let node_raw {
+        mut map<u32, u32> color ← empty
+        let string cname ← g.def_to_name.get(node_raw) ⁇ ""
+        let span_mod.Span cspan ← g.def_to_span.get(node_raw) ⁇ span_mod.span_default()
+        let ids.DefId cdef ← g.def_to_id.get(node_raw) ⁇ ids.def_id_new(ps.unit, node_raw)
 
-                rep.local_constants.append(LocalConstantFact { owner_def_id ← item.def_id, name ← name_text, has_static_value ← true, preserved_authored ← ps.options.keep_authored_constants, span ← item.span })
-            }
-            default {}
+        if static_dfs_has_cycle(node_raw, g.deps, mut color) {
+            rep.cyclic_statics ↑
+            emit_analysis_diag(mut ps, "E0774", Analysis, diagnostic.Severity.Error, cspan, [make_arg("reason", "cyclic_static_const"), make_arg("name", cname)])
+        } else {
+            rep.local_constants.append(LocalConstantFact { owner_def_id ← cdef, name ← cname, has_static_value ← true, preserved_authored ← ps.options.keep_authored_constants, span ← cspan })
         }
     }
 
@@ -1713,13 +3585,296 @@ fn score_block(hir.HirModule hmod, hir.HirBlockId blk_id, u32 depth, mut Complex
     }
 }
 
-fn score_function_item(mut PassState ps, hir.HirModule hmod, hir.HirItem item, mut list<FunctionComplexityReport> reports) → void {
+fn ast_stmt_is_terminator(ast.AstStore ast_store, SynStmtId st_id) → bool {
+    let ast.StmtNode ∪ none node ← ast_stmt_opt(ast_store, st_id)
+
+    if node ⊨ none then return false
+
+    match node.kind {
+        case ReturnStmt let ? then return true
+        case ReturnThreadStmt let ? then return true
+        case BreakStmt let ?, ? then return true
+        case ContinueStmt let ?, ? then return true
+        case ThrowStmt let ? then return true
+        case PanicStmt let ? then return true
+        default then return false
+    }
+}
+
+fn ast_if_body_is_flat_early_exit(ast.AstStore ast_store, ast.IfBody body) → bool {
+    match body {
+        case BodyThen let sid then return ast_stmt_is_terminator(ast_store, sid)
+        case BodyBlock let blk {
+            if blk.statements.length() ≢ 1 then return false
+
+            return ast_stmt_is_terminator(ast_store, blk.statements[0])
+        }
+    }
+}
+
+fn is_ast_bool_logic_op(ast.BinOp op) → bool {
+    return op ∈ [ast.BinOp.OpAnd, ast.BinOp.OpOr]
+}
+
+fn flatten_ast_bool_ops(ast.AstStore ast_store, SynExprId expr_id, mut list<bool> ops, mut list<SynExprId> leaves) → void {
+    let ast.ExprNode ∪ none node ← ast_expr_opt(ast_store, expr_id)
+
+    if node ⊨ none then return
+
+    match node.kind {
+        case BinaryExpr let op, lhs, rhs {
+            if is_ast_bool_logic_op(op) {
+                flatten_ast_bool_ops(ast_store, lhs, mut ops, mut leaves)
+                ops.append(op ≡ ast.BinOp.OpAnd)
+                flatten_ast_bool_ops(ast_store, rhs, mut ops, mut leaves)
+                return
+            }
+
+            leaves.append(expr_id)
+        }
+        default {
+            leaves.append(expr_id)
+        }
+    }
+}
+
+fn score_ast_if_body(ast.AstStore ast_store, ast.IfBody body, u32 depth, mut ComplexityCounts counts) → void {
+    match body {
+        case BodyBlock let blk then score_ast_block(ast_store, blk, depth, mut counts)
+        case BodyThen let sid then score_ast_stmt(ast_store, sid, depth, mut counts)
+    }
+}
+
+fn score_ast_opt_catch(ast.AstStore ast_store, ast.CatchClause ∪ none catch_c, u32 depth, mut ComplexityCounts counts) → void {
+    if catch_c ⊨ none then return
+
+    counts.handlers ↑
+    counts.nesting ← counts.nesting + depth
+    score_ast_block(ast_store, catch_c.body, depth + 1, mut counts)
+}
+
+fn score_ast_opt_default(ast.AstStore ast_store, ast.DefaultCase ∪ none def_c, u32 depth, mut ComplexityCounts counts) → void {
+    if def_c ⊭ none then score_ast_if_body(ast_store, def_c.body, depth + 1, mut counts)
+}
+
+fn score_ast_expr(ast.AstStore ast_store, SynExprId expr_id, u32 depth, mut ComplexityCounts counts) → void {
+    let ast.ExprNode ∪ none node ← ast_expr_opt(ast_store, expr_id)
+
+    if node ⊨ none then return
+
+    match node.kind {
+        case BinaryExpr let op, lhs, rhs {
+            if is_ast_bool_logic_op(op) {
+                mut list<bool> ops ← []
+                mut list<SynExprId> leaves ← []
+                flatten_ast_bool_ops(ast_store, expr_id, mut ops, mut leaves)
+                counts.logical ← counts.logical + cap2_cost(ops)
+
+                for from leaves let lf {
+                    score_ast_expr(ast_store, lf, depth, mut counts)
+                }
+
+                return
+            }
+
+            score_ast_expr(ast_store, lhs, depth, mut counts)
+            score_ast_expr(ast_store, rhs, depth, mut counts)
+        }
+        case UnaryExpr let ?, operand then score_ast_expr(ast_store, operand, depth, mut counts)
+        case ParenExpr let inner then score_ast_expr(ast_store, inner, depth, mut counts)
+        case TernaryExpr let cond, then_e, else_e {
+            score_ast_expr(ast_store, cond, depth, mut counts)
+            add_structure(mut counts, depth, false)
+            score_ast_expr(ast_store, then_e, depth + 1, mut counts)
+            score_ast_expr(ast_store, else_e, depth + 1, mut counts)
+        }
+        case CallExpr let callee, ?, args {
+            score_ast_expr(ast_store, callee, depth, mut counts)
+
+            for from args let a {
+                score_ast_expr(ast_store, a.value, depth, mut counts)
+            }
+        }
+        case ClosureExpr let ?, ?, ?, ?, ?, ?, ?, body {
+            counts.closures ↑
+            counts.nesting ← counts.nesting + depth
+
+            match body {
+                case ClosureExprBody let eid then score_ast_expr(ast_store, eid, depth + 1, mut counts)
+                case ClosureBlockBody let blk then score_ast_block(ast_store, blk, depth + 1, mut counts)
+            }
+        }
+        case TrapExpr let body {
+            counts.handlers ↑
+            counts.nesting ← counts.nesting + depth
+            score_ast_block(ast_store, body, depth + 1, mut counts)
+        }
+        case CallDefaultExpr let call_e, def_e {
+            score_ast_expr(ast_store, call_e, depth, mut counts)
+            counts.handlers ↑
+            score_ast_expr(ast_store, def_e, depth, mut counts)
+        }
+        case AssignExpr let ?, ?, value, ?, rec, ? {
+            score_ast_expr(ast_store, value, depth, mut counts)
+
+            if rec ⊭ none {
+                counts.handlers ↑
+                score_ast_expr(ast_store, rec, depth, mut counts)
+            }
+        }
+        default {}
+    }
+}
+
+fn score_ast_match(ast.AstStore ast_store, list<SynExprId> subjects, list<ast.MatchArm> arms, ast.DefaultCase ∪ none def_c, u32 depth, mut ComplexityCounts counts) → void {
+    for from subjects let s {
+        score_ast_expr(ast_store, s, depth, mut counts)
+    }
+
+    add_structure(mut counts, depth, false)
+
+    for from arms let arm {
+        score_ast_if_body(ast_store, arm.body, depth + 1, mut counts)
+    }
+
+    score_ast_opt_default(ast_store, def_c, depth, mut counts)
+}
+
+fn score_ast_switch(ast.AstStore ast_store, SynExprId expr_id, list<ast.SwitchCase> cases, ast.DefaultCase ∪ none def_c, ast.CatchClause ∪ none catch_c, u32 depth, mut ComplexityCounts counts) → void {
+    score_ast_expr(ast_store, expr_id, depth, mut counts)
+    add_structure(mut counts, depth, false)
+
+    for from cases let c {
+        score_ast_if_body(ast_store, c.body, depth + 1, mut counts)
+    }
+
+    score_ast_opt_default(ast_store, def_c, depth, mut counts)
+    score_ast_opt_catch(ast_store, catch_c, depth, mut counts)
+}
+
+fn score_ast_stmt_branches(ast.AstStore ast_store, ast.StmtKind kind, u32 depth, mut ComplexityCounts counts) → void {
+    match kind {
+        case MatchStmt let ?, subjects, arms, def_c then score_ast_match(ast_store, subjects, arms, def_c, depth, mut counts)
+        case SwitchStmt let expr_id, cases, def_c, catch_c then score_ast_switch(ast_store, expr_id, cases, def_c, catch_c, depth, mut counts)
+        case GuardStmt let clauses {
+            for from clauses let cl {
+                score_ast_expr(ast_store, cl.cond, depth, mut counts)
+                add_structure(mut counts, depth, false)
+                score_ast_if_body(ast_store, cl.body, depth + 1, mut counts)
+            }
+        }
+        case DoStmt let ?, ?, body, catch_c {
+            score_ast_block(ast_store, body, depth, mut counts)
+            score_ast_opt_catch(ast_store, catch_c, depth, mut counts)
+        }
+        default {}
+    }
+}
+
+fn score_ast_else_clause(ast.AstStore ast_store, ast.ElseClause ∪ none else_c, u32 depth, mut ComplexityCounts counts) → void {
+    if else_c ⊨ none then return
+
+    counts.branches_guards ↑
+
+    match else_c {
+        case ElseBlock let eblk, ecatch, ? {
+            score_ast_block(ast_store, eblk, depth + 1, mut counts)
+            score_ast_opt_catch(ast_store, ecatch, depth, mut counts)
+        }
+        case ElseStmt let esid, ecatch, ? {
+            score_ast_stmt(ast_store, esid, depth + 1, mut counts)
+            score_ast_opt_catch(ast_store, ecatch, depth, mut counts)
+        }
+    }
+}
+
+fn score_ast_if_stmt(ast.AstStore ast_store, SynExprId cond, ast.IfBody then_b, ast.CatchClause ∪ none catch_c, ast.ElseClause ∪ none else_c, u32 depth, mut ComplexityCounts counts) → void {
+    score_ast_expr(ast_store, cond, depth, mut counts)
+    let bool early_exit ← else_c ⊨ none and catch_c ⊨ none and ast_if_body_is_flat_early_exit(ast_store, then_b)
+
+    if early_exit {
+        if depth ≻ 0 {
+            counts.nesting ← counts.nesting + depth
+        }
+
+        score_ast_if_body(ast_store, then_b, depth, mut counts)
+        return
+    }
+
+    add_structure(mut counts, depth, false)
+    score_ast_if_body(ast_store, then_b, depth + 1, mut counts)
+    score_ast_opt_catch(ast_store, catch_c, depth, mut counts)
+    score_ast_else_clause(ast_store, else_c, depth, mut counts)
+}
+
+fn score_ast_for_stmt(ast.AstStore ast_store, list<ast.ForClause> clauses, ast.ForGuard ∪ none guard, SynExprId ∪ none filter, ast.IfBody body, ast.CatchClause ∪ none catch_c, u32 depth, mut ComplexityCounts counts) → void {
+    for from clauses let cl {
+        for from cl.sources let src {
+            score_ast_expr(ast_store, src, depth, mut counts)
+        }
+    }
+
+    add_structure(mut counts, depth, true)
+
+    if guard ⊭ none then score_ast_expr(ast_store, guard.cond, depth + 1, mut counts)
+
+    if filter ⊭ none then score_ast_expr(ast_store, filter, depth + 1, mut counts)
+
+    score_ast_if_body(ast_store, body, depth + 1, mut counts)
+    score_ast_opt_catch(ast_store, catch_c, depth, mut counts)
+}
+
+fn score_ast_stmt(ast.AstStore ast_store, SynStmtId st_id, u32 depth, mut ComplexityCounts counts) → void {
+    let ast.StmtNode ∪ none node ← ast_stmt_opt(ast_store, st_id)
+
+    if node ⊨ none then return
+
+    match node.kind {
+        case BlockStmtNode let blk then score_ast_block(ast_store, blk, depth, mut counts)
+        case ExprStmt let eid then score_ast_expr(ast_store, eid, depth, mut counts)
+        case ReturnStmt let val {
+            if val ⊭ none then score_ast_expr(ast_store, val, depth, mut counts)
+        }
+        case IfStmt let cond, then_b, catch_c, else_c then score_ast_if_stmt(ast_store, cond, then_b, catch_c, else_c, depth, mut counts)
+        case ForStmt let clauses, ?, ?, ?, ?, guard, filter, body, catch_c then score_ast_for_stmt(ast_store, clauses, guard, filter, body, catch_c, depth, mut counts)
+        case DeclStmt let did {
+            let ast.DeclNode ∪ none dnode ← ast_decl_opt(ast_store, did)
+
+            if dnode ⊨ none then return
+
+            match dnode.kind {
+                case VarDecl let ?, ?, ?, ?, init, ? {
+                    if init ⊭ none then score_ast_expr(ast_store, init, depth, mut counts)
+                }
+                default {}
+            }
+        }
+        default then score_ast_stmt_branches(ast_store, node.kind, depth, mut counts)
+    }
+}
+
+fn score_ast_block(ast.AstStore ast_store, ast.BlockStmt blk, u32 depth, mut ComplexityCounts counts) → void {
+    for from blk.statements let st_id {
+        score_ast_stmt(ast_store, st_id, depth, mut counts)
+    }
+}
+
+fn score_function_item(mut PassState ps, ast.AstStore ast_store, hir.HirModule hmod, hir.HirItem item, list<sem_decl.PendingBody> pending_bodies, mut list<FunctionComplexityReport> reports) → void {
     match item.kind {
         case hir.HirItemKind.Function let fn_data {
-            if fn_data.body ⊨ none then return
+            let hir.HirBlockId ∪ none body_id ← fn_data.body
+
+            if body_id ⊨ none then return
 
             mut ComplexityCounts counts ← ComplexityCounts { branches_guards ← 0, nesting ← 0, loops_scans ← 0, logical ← 0, handlers ← 0, closures ← 0 }
-            score_block(hmod, fn_data.body, 0, mut counts)
+            let sem_decl.PendingBody ∪ none pb ← find_pending_body_for_def(pending_bodies, item.def_id)
+
+            if pb ⊭ none and pb.block ⊭ none {
+                score_ast_block(ast_store, pb.block, 0, mut counts)
+            } else {
+                score_block(hmod, body_id, 0, mut counts)
+            }
+
             let u32 score ← counts.branches_guards + counts.nesting + counts.loops_scans + counts.logical + counts.handlers + counts.closures
             let u32 budget ← when fn_data.is_kernel then ps.options.kernel_complexity_budget else ps.options.complexity_budget
             let bool exceeded ← budget ≻ 0 and score ≻ budget
@@ -1734,13 +3889,13 @@ fn score_function_item(mut PassState ps, hir.HirModule hmod, hir.HirItem item, m
     }
 }
 
-fn run_complexity_pass(mut PassState ps, hir.HirModule hmod) → list<FunctionComplexityReport> {
+fn run_complexity_pass(ast.AstStore ast_store, hir.HirModule hmod, list<sem_decl.PendingBody> pending_bodies, mut PassState ps) → list<FunctionComplexityReport> {
     mut list<FunctionComplexityReport> reports ← []
 
     if ¬ ps.options.lint then return reports
 
     for from hmod.items let item {
-        score_function_item(mut ps, hmod, item, mut reports)
+        score_function_item(mut ps, ast_store, hmod, item, pending_bodies, mut reports)
     }
 
     mark_pass(mut ps, "complexity")
@@ -1797,7 +3952,8 @@ fn analyze(AnalyzeInput input) → AnalyzedSnapshot {
     # 6. Statement, expression & pattern lowering into one coherent HirModule (#5028).
     let ast.AstStore body_store ← input.ast_store
     let symbol.Interner body_interner ← input.interner
-    mut hir.HirModule hmod ← lower_pending_bodies(body_store, body_interner, resolved, decl_out, mut ps)
+    let LowerBodiesOutput body_out ← lower_pending_bodies(body_store, body_interner, resolved, decl_out, mut ps)
+    mut hir.HirModule hmod ← copy body_out.module
     mut table.TypeTable types ← copy hmod.types
     let list<string> sibling_exports ← collect_exported_names(decl_out.items, hmod.interner)
 
@@ -1807,24 +3963,25 @@ fn analyze(AnalyzeInput input) → AnalyzedSnapshot {
     }
 
     # 7. Semantic checkers in exact Rust production order (#5029-#5036).
+    let map<u32, ids.TypeId> ? ← populate_expr_types(mut hmod, types, decl_out.items)
     run_scalar_pass(mut ps, mut hmod, mut types)
-    let proj.ProjectionContext proj_ctx ← run_calls_pass(mut ps, hmod, mut types, intr_reg)
-    run_aggregate_pass(mut ps, hmod, mut types)
-    run_projection_pass(mut ps, proj_ctx)
+    mut proj.ProjectionContext proj_ctx ← run_calls_pass(mut ps, hmod, decl_out.items, mut types, intr_reg)
+    run_aggregate_pass(input.ast_store, hmod, decl_out.items, decl_out.pending_bodies, mut types, mut ps)
+    run_projection_pass(mut ps, hmod, mut types, mut proj_ctx)
     let tc_flow.DefiniteAssignmentResult flow_res ← run_flow_pass(mut ps, hmod)
-    run_shaped_pass(mut ps, types)
-    run_spaces_pass(mut ps, decl_out.items)
-    run_sort_pass(mut ps, mut types)
+    run_shaped_pass(mut ps, hmod, mut types)
+    run_spaces_pass(input.ast_store, hmod, types, decl_out.items, mut ps)
+    run_sort_pass(mut ps, hmod, mut types, proj_ctx)
 
-    let FactsPassOutput facts_out ← run_facts_and_regions_pass(mut ps, hmod, mut types)
+    let FactsPassOutput facts_out ← run_facts_and_regions_pass(mut ps, mut hmod, mut types, decl_out.items, body_out.loops)
     let sem_borrow.BorrowResult bres ← run_borrow_pass(mut ps, hmod, facts_out.region_facts)
-    let KernelPassOutput kern_out ← run_kernel_pass(mut ps, hmod, types)
+    let KernelPassOutput kern_out ← run_kernel_pass(mut ps, hmod, decl_out.items, types)
 
     # 8. Post-check passes in exact Rust order (lint, arena, statics, complexity).
-    let LintCheckReport lint_rep ← run_lint_pass(mut ps, hmod, decl_out.items)
+    let LintCheckReport lint_rep ← run_lint_pass(input.ast_store, hmod, decl_out.items, decl_out.pending_bodies, body_out.entry_block, mut ps)
     let ArenaCheckReport arena_rep ← run_arena_pass(mut ps, hmod, types, decl_out.items)
-    let StaticCheckReport static_rep ← run_statics_pass(mut ps, hmod, decl_out.items)
-    let list<FunctionComplexityReport> complexity_reps ← run_complexity_pass(mut ps, hmod)
+    let StaticCheckReport static_rep ← run_statics_pass(input.ast_store, hmod, decl_out.items, decl_out.pending_bodies, mut ps)
+    let list<FunctionComplexityReport> complexity_reps ← run_complexity_pass(input.ast_store, hmod, decl_out.pending_bodies, mut ps)
 
     # 9. Source-ordered diagnostics & fail-closed success gate.
     let list<diagnostic.Diagnostic> ordered ← sort_diagnostics_source_order(ps.diagnostics)
@@ -1900,8 +4057,10 @@ import from "radix-lexer:symbol"
 import from "radix-lexer:cursor" let lex_cursor
 import from "radix-lexer:scan" let lex_scan
 import from "radix-lexer:literal" let lit
+import from "radix-lexer:token"
 import from "radix-syntax:ids" let { UnitId as SynUnitId, NodeId, StmtId, ExprId, TypeSyntaxId, DeclId, make_unit_id }
 import from "radix-syntax:storage"
+import from "radix-syntax:ids" let { ExprId as SynExprId, StmtId as SynStmtId, DeclId as SynDeclId }
 import from "radix-syntax:ast"
 import from "radix-types:ids"
 import from "radix-parser:parser"
@@ -1912,6 +4071,7 @@ import from "radix-parser:decl" let parser_decl
 import from "radix-parser:stmt" let parser_stmt
 import from "radix-parser:block" let parser_block
 import from "radix-parser:special" let parser_special
+import from "radix-parser:aggregate" let parser_agg
 
 class ParsedHelper {
     let ids.UnitId unit
@@ -2005,16 +4165,62 @@ fn test_expr_generic_arg_reader(mut parser.Parser p, mut parser_expr.ExprContext
     return parser_types.parse_type_argument(p, mut ts, parent, parser_types.default_expr_reader)
 }
 
-fn test_no_aggregate(mut parser.Parser p, mut parser_expr.ExprContext ctx, ExprHooks eh, NodeId ∪ none parent) → ExprId ∪ none ⇥ storage.StorageError {
-    let parser.Parser ? ← p
+fn test_agg_type_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ExprHooks eh, NodeId ∪ none parent) → TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let ExprHooks ? ← eh
+    return test_expr_type_reader(mut p, mut ctx, parent)
+}
+
+fn test_agg_block_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ExprHooks eh, NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
     let parser_expr.ExprContext ? ← ctx
     let ExprHooks ? ← eh
-    let NodeId ∪ none ? ← parent
+    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_for_locale("en")
+    let parser_stmt.StmtHooks hooks ← make_test_stmt_hooks()
+    return parser_block.parse_block(mut p, mut sctx, hooks, parent)
+}
+
+fn test_agg_stmt_reader(mut parser.Parser p, mut parser_expr.ExprContext ctx, ExprHooks eh, NodeId ∪ none parent) → StmtId ∪ none ⇥ storage.StorageError {
+    let parser_expr.ExprContext ? ← ctx
+    let ExprHooks ? ← eh
+    mut parser_stmt.StmtContext sctx ← parser_stmt.stmt_context_for_locale("en")
+    let parser_stmt.StmtHooks hooks ← make_test_stmt_hooks()
+    return parser_stmt.parse_stmt(mut p, mut sctx, hooks, parent)
+}
+
+fn test_try_aggregate(mut parser.Parser p, mut parser_expr.ExprContext ctx, ExprHooks eh, NodeId ∪ none parent) → ExprId ∪ none ⇥ storage.StorageError {
+    let token.Token tok ← p.peek()
+    let parser_agg.AggregateHooks ah ← parser_agg.make_aggregate_hooks(test_agg_type_reader, test_agg_block_reader, test_agg_stmt_reader)
+
+    match tok.kind {
+        case LBrace {
+            let parser_agg.CollectionLiteral ∪ none coll ← parser_agg.parse_collection_literal(mut p, mut ctx, eh, ah, parent)
+
+            if coll ⊨ none then return null
+
+            return coll.expr_id
+        }
+        case LBracket {
+            let parser_agg.CollectionLiteral ∪ none coll ← parser_agg.parse_collection_literal(mut p, mut ctx, eh, ah, parent)
+
+            if coll ⊨ none then return null
+
+            return coll.expr_id
+        }
+        default {}
+    }
+
+    if parser_agg.starts_implied_range(p) {
+        return parser_agg.parse_implied_range(mut p, mut ctx, eh, false, parent)
+    }
+
+    if parser_agg.starts_reverse_range(p) {
+        return parser_agg.parse_reverse_range(mut p, mut ctx, eh, false, parent)
+    }
+
     return null
 }
 
 fn make_test_expr_hooks() → ExprHooks {
-    return parser_expr.make_expr_hooks(test_expr_type_reader, test_expr_conv_target_reader, test_expr_generic_arg_reader, test_no_aggregate)
+    return parser_expr.make_expr_hooks(test_expr_type_reader, test_expr_conv_target_reader, test_expr_generic_arg_reader, test_try_aggregate)
 }
 
 fn test_expr_reader(mut parser.Parser p, mut parser_stmt.StmtContext ctx, NodeId ∪ none parent) → ExprId ∪ none ⇥ storage.StorageError {
@@ -2100,7 +4306,7 @@ describe "E16 radix-semantic: full pipeline, pass order, post-check passes & sna
     }
 
     test "analyzes real LA program end-to-end with HirFaber authored-constant preservation" {
-        let string src ← "functio adde(signatus a, signatus b) → signatus {\n    redde a + b\n}\n\nincipit {\n    sit signatus totum ← adde(4, 5)\n    adfirma totum ≡ 9\n}\n"
+        let string src ← "functio adde(signatus a, signatus b) → signatus {\n    redde a + b\n}\n\nincipit {\n    adfirma adde(4, 5) ≡ 9\n}\n"
         let ParsedHelper ph ← parse_real_source(src, "la", 2, "adde.fab")
         assert ph.ok
         let AnalyzeOptions opts ← default_hir_faber_options(2, "adde.fab", load_real_pack("la"), false, null)
@@ -2209,5 +4415,133 @@ describe "E16 radix-semantic: full pipeline, pass order, post-check passes & sna
         assert d_fn ⊭ none and is_use_site_only_error(d_fn)
         assert d_mem ⊭ none and is_use_site_only_error(d_mem)
         assert d_dup ⊭ none and ¬ is_use_site_only_error(d_dup)
+    }
+
+    test "calls pass rejects free-function arity mismatch with E1323" {
+        let string src ← "fn add(signed a, signed b) → signed {\n    return a + b\n}\n\nmain {\n    let signed x ← add(1)\n    assert x ≡ 1\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 11, "arity.fab")
+        if ¬ ph.ok then panic "arity parse failed"
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "arity.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(11, "arity.fab", null, false, null))
+        if "E1323" ∉ snapshot_error_codes(snap) then panic "arity ok=§ errs=§ warns=§ passes=§"(snap.ok, snapshot_error_codes(snap).join(","), snapshot_warning_codes(snap).join(","), snap.executed_passes.join(","))
+        assert ¬ snap.ok
+    }
+
+    test "calls pass rejects unknown method call with E0547" {
+        let string src ← "fn f(signed x) → signed {\n    return x.no_such_method()\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 12, "unk_method.fab")
+        if ¬ ph.ok then panic "unk_method parse failed"
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "unk_method.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(12, "unk_method.fab", null, false, null))
+        if "E0547" ∉ snapshot_error_codes(snap) then panic "unk_method ok=§ errs=§ warns=§"(snap.ok, snapshot_error_codes(snap).join(","), snapshot_warning_codes(snap).join(","))
+        assert ¬ snap.ok
+    }
+
+    test "aggregate pass rejects return type mismatch with E1040" {
+        let string src ← "fn bad_ret() → signed {\n    return \"oops\"\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 13, "bad_ret.fab")
+        assert ph.ok
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "bad_ret.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(13, "bad_ret.fab", null, false, null))
+        assert ¬ snap.ok
+        assert "E1040" ∈ snapshot_error_codes(snap)
+    }
+
+    test "projection pass rejects unknown struct field with E0548" {
+        let string src ← "class Point {\n    let signed x\n}\n\nfn read_missing(Point p) → signed {\n    return p.missing\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 14, "proj_miss.fab")
+        if ¬ ph.ok then panic "proj parse failed"
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "proj_miss.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(14, "proj_miss.fab", null, false, null))
+        if "E0548" ∉ snapshot_error_codes(snap) then panic "proj ok=§ errs=§ decls=§"(snap.ok, snapshot_error_codes(snap).join(","), snap.decl_items.length())
+        assert ¬ snap.ok
+    }
+
+    test "shaped pass rejects out-of-range static tensor index with E0899" {
+        let string src ← "fn bad_idx(list<signed, size 3> t) → signed {\n    return t[5]\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 15, "shape_oob.fab")
+        if ¬ ph.ok then panic "shape parse failed"
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "shape_oob.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(15, "shape_oob.fab", null, false, null))
+        if "E0899" ∉ snapshot_error_codes(snap) then panic "shape ok=§ errs=§"(snap.ok, snapshot_error_codes(snap).join(","))
+        assert ¬ snap.ok
+    }
+
+    test "spaces pass rejects duplicate axis coordinate with E2001" {
+        let string src ← "space Grid {\n    axis signed x ∈ [1, 1]\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 16, "space_dup.fab")
+        if ¬ ph.ok then panic "space parse failed"
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "space_dup.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(16, "space_dup.fab", null, false, null))
+        if "E2001" ∉ snapshot_error_codes(snap) then panic "space ok=§ errs=§"(snap.ok, snapshot_error_codes(snap).join(","))
+        assert ¬ snap.ok
+    }
+
+    test "sort pass rejects sort on non-collection scalar with E1063" {
+        let string src ← "fn bad_sort(signed x) {\n    x.sort()\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 17, "sort_bad.fab")
+        assert ph.ok
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "sort_bad.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(17, "sort_bad.fab", null, false, null))
+        assert ¬ snap.ok
+        assert "E1063" ∈ snapshot_error_codes(snap)
+    }
+
+    test "#5253 facts pass populates absence_predicates for query filter over nullable field index" {
+        let string src ← "class Row {\n    let list<signed ∪ none> vals\n}\n\nfn scan_rows(list<signed ∪ none> vals) {\n    for from 0‥3 let i if vals[i] ≡ 1 {\n        pass\n    }\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 18, "q5253.fab")
+        if ¬ ph.ok then panic "q5253 parse failed"
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "q5253.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(18, "q5253.fab", null, false, null))
+        assert snap.artifact_facts.absence_predicates.length() ≽ 1
+    }
+
+    test "kernel pass populates kernel_requirements for valid authored kernel" {
+        let string src ← "kernel bump(f32 x) → f32 {\n    return x + 1.0\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 19, "kern_ok.fab")
+        assert ph.ok
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "kern_ok.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(19, "kern_ok.fab", null, false, null))
+        assert snap.kernel_requirements ⊭ none
+        assert snap.kernel_requirements.kernels.length() ≡ 1
+        assert snap.ok
+    }
+
+    test "kernel pass rejects illegal kernel with recovery handler or throw" {
+        let string src ← "kernel bad_kern(f32 x) → f32 {\n    throw \"boom\"\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 20, "kern_bad.fab")
+        assert ph.ok
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "kern_bad.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(20, "kern_bad.fab", null, false, null))
+        assert ¬ snap.ok
+    }
+
+    test "complexity pass scores nested loops into loops_scans and emits W0046" {
+        let string src ← "fn loopy(signed n) → signed {\n    mut signed acc ← 0\n    for from 0‥n let i {\n        for from 0‥n let j {\n            for from 0‥n let k {\n                for from 0‥n let l {\n                    for from 0‥n let m {\n                        acc ← acc + i + j + k + l + m\n                    }\n                }\n            }\n        }\n    }\n    return acc\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 21, "loops.fab")
+        if ¬ ph.ok then panic "loops parse failed"
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "loops.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(21, "loops.fab", null, false, null))
+        if snap.complexity_reports.length() ≢ 1 then panic "loops len=§ ok=§ errs=§"(snap.complexity_reports.length(), snap.ok, snapshot_error_codes(snap).join(","))
+        if snap.complexity_reports[0].loops_scans ≺ 5 then panic "loops_scans=§ score=§"(snap.complexity_reports[0].loops_scans, snap.complexity_reports[0].score)
+        assert snap.complexity_reports[0].exceeded
+        assert "W0046" ∈ snapshot_warning_codes(snap)
+    }
+
+    test "lint pass flags unused binding in nested block and main with W0001" {
+        let string src ← "fn nested(bool cond) {\n    if cond {\n        let signed inner_unused ← 1\n    }\n}\n\nmain {\n    let signed main_unused ← 2\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 22, "lint_nested.fab")
+        if ¬ ph.ok then panic "lint_nested parse failed"
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "lint_nested.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(22, "lint_nested.fab", null, false, null))
+        if snap.lint_report.unused_binding_count ≺ 2 then panic "unused=§ ok=§ errs=§ warns=§"(snap.lint_report.unused_binding_count, snap.ok, snapshot_error_codes(snap).join(","), snapshot_warning_codes(snap).join(","))
+        assert "W0001" ∈ snapshot_warning_codes(snap)
+    }
+
+    test "lint pass does not flag binding used only inside a match arm" {
+        let string src ← "fn in_match(signed k) → signed {\n    let signed used_only_in_arm ← 42\n    match k {\n        case 1 then return used_only_in_arm\n        default then return 0\n    }\n}\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 23, "lint_match.fab")
+        assert ph.ok
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "lint_match.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(23, "lint_match.fab", null, false, null))
+        assert snap.lint_report.unused_binding_count ≡ 0
+        assert "W0001" ∉ snapshot_warning_codes(snap)
+    }
+
+    test "statics pass detects transitive const cycle with E0774" {
+        let string src ← "const signed a = b + 1\nconst signed b = a + 1\n"
+        let ParsedHelper ph ← parse_real_source(src, "en", 24, "cycle.fab")
+        assert ph.ok
+        let AnalyzedSnapshot snap ← analyze_program(ph.unit, "cycle.fab", ph.ast_store, ph.program, ph.interner, default_hir_faber_options(24, "cycle.fab", null, false, null))
+        assert ¬ snap.ok
+        assert snap.static_report.cyclic_statics ≽ 1
+        assert "E0774" ∈ snapshot_error_codes(snap)
     }
 }
