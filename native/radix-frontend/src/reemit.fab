@@ -1,0 +1,1499 @@
++++ toml
+locale = "en"
+
++++ faber
+# Integrated HIR-to-Faber printer driver and document-boundary re-emission (F7 / #5044).
+# Wires all 15 radix-hir-faber family modules into one cohesive PrinterHooks dispatcher,
+# attaches #5289 anchor-based trivia, strips only synthetic self-test imports, and emits
+# independent program/test section bodies with HIR provenance ready for F8 (#5045) / B1.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "radix-hir-faber:writer" let w
+import from "radix-hir-faber:state" let st
+import from "radix-hir-faber:literal" let lit_mod
+import from "radix-hir-faber:module" let mod
+import from "radix-hir-faber:trivia" let trivia_mod
+import from "radix-hir-faber:names" let names_mod
+import from "radix-hir-faber:types" let types_mod
+import from "radix-hir-faber:figura" let fig
+import from "radix-hir-faber:ops" let ops_mod
+import from "radix-hir-faber:expr" let expr_mod
+import from "radix-hir-faber:decl" let decl_mod
+import from "radix-hir-faber:stmt" let stmt_mod
+import from "radix-hir-faber:pattern" let pat_mod
+import from "radix-hir-faber:aggregate" let agg
+import from "radix-hir-faber:shaped" let shaped_mod
+import from "./document" let doc
+
+const string SELF_TEST_SPECIFIER_PREFIX = "./__faber_convert_self"
+const string PROVENANCE_HIR_EMISSION = "hir_emission"
+const u8 BYTE_ZERO = 48
+const u8 BYTE_NINE = 57
+
+# --- Public re-emission data model (consumed by #5045 / F8) ---
+
+@ public
+enum ReemitSectionRole {
+    Program,
+    TestSection
+}
+
+@ public
+enum ReemitSlotKind {
+    Program,
+    TestSection,
+    Nonprogram
+}
+
+@ public
+class ReemitSlot {
+    let ReemitSlotKind kind
+    let signed index
+    let string label
+}
+
+@ public
+class NonprogramSectionMeta {
+    let string kind_name
+    let string format
+    let string name
+    let string ∪ none digest
+    let signed line
+    let signed order_index
+    let string content
+}
+
+@ public
+class ReemitProvenance {
+    let string source_kind
+    let bool generator_invoked
+    let bool generator_substituted
+    let bool from_source_bytes
+    let string locale_id
+    let unsigned unit_value
+    let unsigned item_count
+    let unsigned stripped_self_import_count
+    let bool entry_explicit
+    let unsigned type_witness_count
+    let unsigned trivia_anchor_count
+}
+
+@ public
+union ReemitError {
+    @ shared
+    string message
+
+    PrinterFailure {
+        string issue
+        string detail
+    },
+    MissingTestHir {
+        unsigned section_index
+        string section_name
+    },
+    MissingProgramHir,
+    SelfImportError {
+        string detail
+    },
+    DocumentSectionError {
+        string detail
+    }
+}
+
+@ public
+fn reemit_error_issue(ReemitError err) → string {
+    match err {
+        case PrinterFailure let ?, issue, ? then return "printer:§"(issue)
+        case MissingTestHir let ?, ?, ? then return "missing_test_hir"
+        case MissingProgramHir let ? then return "missing_program_hir"
+        case SelfImportError let ?, ? then return "self_import_error"
+        case DocumentSectionError let ?, ? then return "document_section_error"
+    }
+}
+
+@ public
+class ReemittedSection {
+    let ReemitSectionRole role
+    let signed order_index
+    let string section_name
+    let string code
+    let signed stripped_self_imports
+    let ReemitProvenance provenance
+}
+
+@ public
+class FilteredModule {
+    let list<hir.HirItemId> kept_items
+    let signed stripped_count
+}
+
+@ public
+class DocumentHirInput {
+    let hir.HirModule ∪ none program_hir
+    let pres.HirPresentation ∪ none program_pres
+    let list<hir.HirModule> test_hirs
+    let list<pres.HirPresentation> test_presentations
+    let signed expected_test_sections
+    let bool has_program
+    let string ∪ none self_test_specifier
+    let bool require_self_import
+    let list<NonprogramSectionMeta> nonprogram_sections
+    let list<ReemitSlot> ordered_slots
+    let string ∪ none shebang
+    let string ∪ none frontmatter_text
+}
+
+@ public
+class ReemitResult {
+    let ReemittedSection ∪ none program
+    let list<ReemittedSection> tests
+    let list<ReemittedSection> ordered_faber_sections
+    let list<NonprogramSectionMeta> nonprogram_sections
+    let list<ReemitSlot> ordered_slots
+    let string ∪ none shebang
+    let string ∪ none frontmatter_text
+    let bool test_only
+    let bool program_only
+    let bool mixed
+    let ReemitProvenance provenance
+}
+
+# --- Synthetic self-test import stripping (mirrors radix-format/src/test_section.rs) ---
+
+fn is_all_ascii_digits(string text) → bool {
+    let list<b8> raw ↤ text
+
+    if raw.length() ≡ 0 then return false
+
+    for from raw let b {
+        let u8 ch ↤ b
+
+        if ch ≺ BYTE_ZERO or ch ≻ BYTE_NINE then return false
+    }
+
+    return true
+}
+
+@ public
+fn is_synthetic_self_test_specifier(string spec, string ∪ none explicit_spec) → bool {
+    if explicit_spec ⊭ none and spec ≡ explicit_spec then return true
+
+    if spec ≡ SELF_TEST_SPECIFIER_PREFIX then return true
+
+    let string prefix_with_sep ← "§_"(SELF_TEST_SPECIFIER_PREFIX)
+
+    if ¬ spec.starts_with(prefix_with_sep) then return false
+
+    let signed p_len ← prefix_with_sep.length()
+    let string tail ← spec.slice(p_len, spec.length()) ⊥ ""
+    return is_all_ascii_digits(tail)
+}
+
+fn item_is_synthetic_self_import(hir.HirModule m, hir.HirItem item, string ∪ none explicit_spec) → bool {
+    match item.kind {
+        case hir.HirItemKind.Import let path_sym, ?, ? {
+            let string ∪ none path ← m.interner.resolve(path_sym)
+
+            if path ⊨ none then return false
+
+            return is_synthetic_self_test_specifier(path, explicit_spec)
+        }
+        default then return false
+    }
+}
+
+@ public
+fn filter_synthetic_self_imports(hir.HirModule m, string ∪ none explicit_spec, bool require_match) → FilteredModule ⇥ ReemitError {
+    mut list<hir.HirItemId> kept ← empty
+    mut signed stripped ← 0
+
+    for from m.root_items let item_id {
+        let hir.HirItem item
+
+        do {
+            item ← hir.module_item(m, item_id)
+        }
+        catch err {
+            throw variant DocumentSectionError { message ← "invalid root item id § while filtering self-test imports"(item_id.index), detail ← "item_id=§"(item_id.index) }
+        }
+
+        if item_is_synthetic_self_import(m, item, explicit_spec) {
+            stripped ↑
+            continue
+        }
+
+        kept.append(item_id)
+    }
+
+    if stripped ≻ 1 {
+        throw variant SelfImportError { message ← "multiple synthetic self-test imports (§) found in test section HIR"(stripped), detail ← "count=§"(stripped) }
+    }
+
+    if require_match and stripped ≡ 0 {
+        throw variant SelfImportError { message ← "expected synthetic self-test import missing from test section HIR", detail ← "missing_required" }
+    }
+
+    return FilteredModule { kept_items ← kept, stripped_count ← stripped }
+}
+
+# --- #5289 trivia helpers (explicit SymbolError propagation, no silent drops) ---
+
+fn wrap_symbol_err(symbol.SymbolError err, symbol.SymbolId ∪ none sym) → st.PrinterError {
+    let u32 raw ← when sym ⊭ none then sym.index else 0
+    return variant MissingSymbol { message ← "trivia symbol lookup failed: §"(err), symbol_index ← raw }
+}
+
+fn write_lead_run(list<pres.HirTrivia> trivia, symbol.Interner interner, bool at_start, bool follows_code, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let list<pres.HirTrivia> prepared ← when at_start then trivia_mod.at_file_start(trivia) else trivia_mod.trim_boundary_newlines(trivia, true, true)
+
+    if prepared.length() ≡ 0 then return
+
+    if follows_code {
+        out.newline()
+    }
+
+    do {
+        trivia_mod.write_leading_trivia(prepared, interner, mut out)
+    }
+    catch err {
+        throw wrap_symbol_err(err, null)
+    }
+}
+
+fn write_inline_run(list<pres.HirTrivia> ∪ none inl, symbol.Interner interner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if inl ⊨ none then return
+
+    do {
+        trivia_mod.write_inline_trivia(inl, interner, mut out)
+    }
+    catch err {
+        throw wrap_symbol_err(err, null)
+    }
+}
+
+fn write_trailing_run(list<pres.HirTrivia> ∪ none trl, symbol.Interner interner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if trl ⊨ none then return
+
+    do {
+        trivia_mod.write_trailing_trivia(trl, interner, mut out)
+    }
+    catch err {
+        throw wrap_symbol_err(err, null)
+    }
+}
+
+fn attach_inline_and_trailing(list<pres.HirTrivia> ∪ none inl, list<pres.HirTrivia> ∪ none trl, symbol.Interner interner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if inl ⊨ none and trl ⊨ none then return
+
+    out.strip_final_newline()
+    write_inline_run(inl, interner, mut out)
+
+    if inl ⊭ none and trl ⊭ none {
+        out.ensure_line_start()
+    }
+
+    write_trailing_run(trl, interner, mut out)
+    out.ensure_line_start()
+}
+
+fn write_hir_leading_with_blank(ids.HirId hir_id, bool wrote_any, trivia_mod.TriviaIndex t_idx, symbol.Interner interner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let list<pres.HirTrivia> ∪ none lead ← t_idx.for_hir(hir_id)
+
+    if lead ⊭ none {
+        write_lead_run(lead, interner, ¬ wrote_any, wrote_any, mut out)
+        return
+    }
+
+    if wrote_any and t_idx.has_blank_line_before(hir_id) {
+        out.newline()
+    }
+}
+
+fn write_def_leading_with_blank(ids.DefId def_id, ids.HirId hir_id, bool wrote_any, trivia_mod.TriviaIndex t_idx, symbol.Interner interner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let list<pres.HirTrivia> ∪ none hir_lead ← t_idx.for_hir(hir_id)
+
+    if hir_lead ⊭ none {
+        write_lead_run(hir_lead, interner, ¬ wrote_any, wrote_any, mut out)
+        return
+    }
+
+    let list<pres.HirTrivia> ∪ none def_lead ← t_idx.for_def(def_id)
+
+    if def_lead ⊭ none {
+        write_lead_run(def_lead, interner, ¬ wrote_any, wrote_any, mut out)
+        return
+    }
+
+    if wrote_any and (t_idx.has_blank_line_before(hir_id) or t_idx.has_blank_line_before_def(def_id)) {
+        out.newline()
+    }
+}
+
+fn write_block_end_trivia(pres.HirBlockEnd ∪ none end, trivia_mod.TriviaIndex t_idx, symbol.Interner interner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if end ⊨ none then return
+
+    let list<pres.HirTrivia> ∪ none lead ← t_idx.for_anchor(end.id)
+
+    if lead ⊭ none {
+        write_lead_run(lead, interner, false, false, mut out)
+    }
+}
+
+fn attach_block_end_after_brace(pres.HirBlockEnd ∪ none end, trivia_mod.TriviaIndex t_idx, symbol.Interner interner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if end ⊨ none {
+        out.newline()
+        return
+    }
+
+    let list<pres.HirTrivia> ∪ none inl ← t_idx.inline_for_anchor(end.id)
+    let list<pres.HirTrivia> ∪ none trl ← t_idx.trailing_for_anchor(end.id)
+
+    if inl ⊨ none and trl ⊨ none {
+        out.newline()
+        return
+    }
+
+    write_inline_run(inl, interner, mut out)
+
+    if inl ⊭ none and trl ⊭ none {
+        out.ensure_line_start()
+    }
+
+    write_trailing_run(trl, interner, mut out)
+    out.ensure_line_start()
+}
+
+fn emit_stmt_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirStmtId stmt_id, bool wrote_any, trivia_mod.TriviaIndex t_idx, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirStatement stmt ← ctx.lookup_stmt(stmt_id)
+    write_hir_leading_with_blank(stmt.hir_id, wrote_any, t_idx, ctx.module_ref.interner, mut out)
+    stmt_mod.write_stmt_without_trivia(ctx, hooks, names, stmt, mut out)
+    let list<pres.HirTrivia> ∪ none inl ← t_idx.inline_for_hir(stmt.hir_id)
+    let list<pres.HirTrivia> ∪ none trl ← t_idx.trailing_for_hir(stmt.hir_id)
+    attach_inline_and_trailing(inl, trl, ctx.module_ref.interner, mut out)
+}
+
+fn emit_tail_expr_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirExprId tail_id, bool wrote_any, trivia_mod.TriviaIndex t_idx, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let hir.HirExpression tail ← ctx.lookup_expr(tail_id)
+    write_hir_leading_with_blank(tail.hir_id, wrote_any, t_idx, ctx.module_ref.interner, mut out)
+    mod.emit_expr_node(ctx, hooks, tail_id, mut out)
+    let list<pres.HirTrivia> ∪ none inl ← t_idx.inline_for_hir(tail.hir_id)
+    let list<pres.HirTrivia> ∪ none trl ← t_idx.trailing_for_hir(tail.hir_id)
+    write_inline_run(inl, ctx.module_ref.interner, mut out)
+
+    if inl ⊭ none and trl ⊭ none {
+        out.ensure_line_start()
+    }
+
+    write_trailing_run(trl, ctx.module_ref.interner, mut out)
+    out.ensure_line_start()
+}
+
+fn collect_stmt_hirs(st.PrinterContext ctx, list<hir.HirStmtId> stmt_ids) → list<ids.HirId> ⇥ st.PrinterError {
+    mut list<ids.HirId> out ← empty
+
+    for from stmt_ids let sid {
+        let hir.HirStatement stmt ← ctx.lookup_stmt(sid)
+        out.append(stmt.hir_id)
+    }
+
+    return out
+}
+
+fn write_block_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirBlock blk, trivia_mod.TriviaIndex t_idx, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let list<ids.HirId> stmt_hirs ← collect_stmt_hirs(ctx, blk.stmts)
+    mut ids.HirId ∪ none tail_hir ← null
+
+    if blk.tail_expr ⊭ none {
+        let hir.HirExpression tail ← ctx.lookup_expr(blk.tail_expr)
+        tail_hir ← tail.hir_id
+    }
+
+    let bool has_trivia ← t_idx.block_has_trivia(stmt_hirs, tail_hir, blk.end)
+
+    if blk.stmts.length() ≡ 0 and blk.tail_expr ⊨ none and ¬ has_trivia {
+        out.write(" {}")
+        attach_block_end_after_brace(blk.end, t_idx, ctx.module_ref.interner, mut out)
+        return
+    }
+
+    out.writeln(" {")
+    out.indent()
+    mut bool wrote_any ← false
+
+    for from blk.stmts let stmt_id {
+        emit_stmt_with_trivia(ctx, hooks, names, stmt_id, wrote_any, t_idx, mut out)
+        wrote_any ← true
+    }
+
+    if blk.tail_expr ⊭ none {
+        emit_tail_expr_with_trivia(ctx, hooks, blk.tail_expr, wrote_any, t_idx, mut out)
+    }
+
+    write_block_end_trivia(blk.end, t_idx, ctx.module_ref.interner, mut out)
+    out.dedent()
+    out.write("}")
+    attach_block_end_after_brace(blk.end, t_idx, ctx.module_ref.interner, mut out)
+}
+
+# --- Unified wired PrinterHooks across all radix-hir-faber child families ---
+
+fn wired_emit_type(st.PrinterContext ctx, ids.TypeId ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    types_mod.write_type(ctx, names, ty, mut out)
+}
+
+fn wired_emit_expr(st.PrinterContext ctx, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    let mod.PrinterHooks hooks ← wired_hooks()
+    expr_mod.write_expr(ctx, names, hooks, expr_id, mut out)
+}
+
+fn wired_emit_stmt(st.PrinterContext ctx, hir.HirStmtId stmt_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    let mod.PrinterHooks hooks ← wired_hooks()
+    stmt_mod.write_stmt(ctx, hooks, names, stmt_id, mut out)
+}
+
+fn wired_emit_block(st.PrinterContext ctx, hir.HirBlockId block_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    let mod.PrinterHooks hooks ← wired_hooks()
+    let trivia_mod.TriviaIndex t_idx ← trivia_mod.trivia_index_from_presentation(ctx.module_ref.presentation)
+    let hir.HirBlock blk ← ctx.lookup_block(block_id)
+    write_block_with_trivia(ctx, hooks, names, blk, t_idx, mut out)
+}
+
+fn wired_emit_item(st.PrinterContext ctx, hir.HirItemId item_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(ctx.module_ref, ctx.imported)
+    let mod.PrinterHooks hooks ← wired_hooks()
+    decl_mod.emit_hir_item(ctx, names, hooks, item_id, mut out)
+}
+
+@ public
+fn wired_hooks() → mod.PrinterHooks {
+    return mod.PrinterHooks { emit_type ← wired_emit_type, emit_expr ← wired_emit_expr, emit_stmt ← wired_emit_stmt, emit_block ← wired_emit_block, emit_item ← wired_emit_item }
+}
+
+@ public
+fn new_wired_codegen(st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null) → mod.FaberCodegen {
+    let mod.FaberCodegen cg ← mod.new_codegen()
+    cg.with_format_style(style ⁇ st.FormatStyle.Canonical)
+    cg.with_format_width(width)
+    cg.with_hooks(wired_hooks())
+    return cg
+}
+
+# --- Family-specific wired helpers (complete child dispatch across all 15 modules) ---
+
+@ public
+fn inspect_index_shape(table.IndexExpr expr) → fig.IndexKind {
+    return fig.inspect_index(expr).kind
+}
+
+@ public
+fn emit_authored_type_at(st.PrinterContext ctx, names_mod.NameTable names, pres.HirTypeSite site, ids.TypeId ty, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    types_mod.write_type_at(ctx, names, site, ty, mut out)
+}
+
+@ public
+fn emit_literal_node(hir.HirLiteral lit, st.PrinterContext ctx, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    lit_mod.write_literal(lit, ctx, mut out)
+}
+
+@ public
+fn emit_binop_token(hir.HirBinOp op, st.LocaleSurface surface) → string ⇥ st.PrinterError {
+    return ops_mod.binop_to_faber(op, surface)
+}
+
+@ public
+fn emit_aggregate_node(st.PrinterContext ctx, names_mod.NameTable names, hir.HirExprId expr_id, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let agg.AggregateEnv env ← agg.new_aggregate_env(ctx, names, wired_hooks())
+    agg.emit_aggregate_expr(env, expr_id, mut out)
+}
+
+@ public
+fn emit_match_node(st.PrinterContext ctx, names_mod.NameTable names, list<hir.HirExprId> scrutinees, list<pat_mod.MatchArmSpec> arms, bool exhaustive, bool authored_elige, bool authored_default, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    pat_mod.write_match_expr(ctx, wired_hooks(), names, scrutinees, arms, exhaustive, authored_elige, authored_default, mut out)
+}
+
+@ public
+fn emit_reduction_node(st.PrinterContext ctx, names_mod.NameTable names, shaped_mod.ReductionSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let shaped_mod.ShapedEnv env ← shaped_mod.new_shaped_env(ctx, names, wired_hooks())
+    shaped_mod.write_reduction_expr(env, spec, mut out)
+}
+
+@ public
+fn emit_scan_node(st.PrinterContext ctx, names_mod.NameTable names, shaped_mod.ScanSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let shaped_mod.ShapedEnv env ← shaped_mod.new_shaped_env(ctx, names, wired_hooks())
+    shaped_mod.write_scan_expr(env, spec, mut out)
+}
+
+@ public
+fn emit_sort_node(st.PrinterContext ctx, names_mod.NameTable names, shaped_mod.SortSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let shaped_mod.ShapedEnv env ← shaped_mod.new_shaped_env(ctx, names, wired_hooks())
+    shaped_mod.write_sort_expr(env, spec, mut out)
+}
+
+@ public
+fn emit_sort_keys_node(st.PrinterContext ctx, names_mod.NameTable names, shaped_mod.SortKeysSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let shaped_mod.ShapedEnv env ← shaped_mod.new_shaped_env(ctx, names, wired_hooks())
+    shaped_mod.write_sort_keys_expr(env, spec, mut out)
+}
+
+@ public
+fn emit_space_decl_node(st.PrinterContext ctx, names_mod.NameTable names, shaped_mod.SpaceDecl spec, shaped_mod.SpaceExprArena arena, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let shaped_mod.ShapedEnv env ← shaped_mod.new_shaped_env(ctx, names, wired_hooks())
+    shaped_mod.write_space_decl(env, spec, arena, mut out)
+}
+
+@ public
+fn emit_proba_decl_node(st.PrinterContext ctx, names_mod.NameTable names, decl_mod.ProbaSpec spec, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    decl_mod.emit_proba_spec(ctx, names, wired_hooks(), spec, mut out)
+}
+
+# --- Full module body emitter with #5289 anchor-based trivia ---
+
+fn reject_error_exprs(hir.HirModule m) → void ⇥ st.PrinterError {
+    for from m.exprs let expr {
+        match expr.kind {
+            case hir.HirExpressionKind.Error then throw variant HirErrorNode { message ← "HIR contains an error expression node (hir_id=§)"(expr.hir_id.raw), hir_id ← expr.hir_id.raw }
+            default then pass
+        }
+    }
+}
+
+fn item_has_leading_trivia(hir.HirItem item, trivia_mod.TriviaIndex t_idx) → bool {
+    if t_idx.for_hir(item.hir_id) ⊭ none then return true
+
+    return t_idx.for_def(item.def_id) ⊭ none
+}
+
+fn emit_item_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirItem item, hir.HirItemId item_id, bool wrote_any, trivia_mod.TriviaIndex t_idx, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let bool has_lead ← item_has_leading_trivia(item, t_idx)
+
+    if wrote_any and ¬ has_lead {
+        out.newline()
+    }
+
+    write_def_leading_with_blank(item.def_id, item.hir_id, wrote_any, t_idx, ctx.module_ref.interner, mut out)
+    decl_mod.emit_hir_item(ctx, names, hooks, item_id, mut out)
+    let list<pres.HirTrivia> ∪ none inl ← t_idx.inline_for_hir(item.hir_id) ⁇ t_idx.inline_for_def(item.def_id)
+    let list<pres.HirTrivia> ∪ none trl ← t_idx.trailing_for_hir(item.hir_id) ⁇ t_idx.trailing_for_def(item.def_id)
+    attach_inline_and_trailing(inl, trl, ctx.module_ref.interner, mut out)
+}
+
+fn entry_is_explicit(hir.HirModule m, pres.HirPresentation presentation, hir.HirBlock entry) → bool {
+    if pres.entry_is_explicit(presentation.trivia.entry) then return true
+
+    if m.entry_is_async or m.entry_args_name ⊭ none then return true
+
+    return entry.tail_expr ⊭ none
+}
+
+fn emit_entry_header(st.PrinterContext ctx, mod.PrinterHooks hooks, hir.HirModule m, hir.HirBlock entry, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    out.write(ctx.surface.keyword("incipit"))
+    let symbol.SymbolId ∪ none args_name ← m.entry_args_name
+
+    if args_name ⊭ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("argumenta"))
+        out.write(" ")
+        out.write(ctx.resolve_symbol(args_name))
+    }
+
+    if m.entry_is_async {
+        out.write(" ")
+        out.write(ctx.surface.keyword("fiet"))
+    }
+
+    let hir.HirExprId ∪ none tail_id ← entry.tail_expr
+
+    if tail_id ⊭ none {
+        out.write(" ")
+        out.write(ctx.surface.keyword("exitus"))
+        out.write(" ")
+        mod.emit_expr_node(ctx, hooks, tail_id, mut out)
+    }
+}
+
+fn emit_explicit_entry(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirModule m, hir.HirBlock entry, bool wrote_any, trivia_mod.TriviaIndex t_idx, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let list<pres.HirTrivia> ∪ none lead ← t_idx.entry_trivia()
+
+    if lead ⊭ none {
+        write_lead_run(lead, m.interner, ¬ wrote_any, wrote_any, mut out)
+    }
+    elif wrote_any {
+        out.newline()
+    }
+
+    emit_entry_header(ctx, hooks, m, entry, mut out)
+    let list<pres.HirTrivia> ∪ none inl ← t_idx.entry_inline_trivia()
+    let list<pres.HirTrivia> ∪ none trl ← t_idx.entry_trailing_trivia()
+    let list<ids.HirId> stmt_hirs ← collect_stmt_hirs(ctx, entry.stmts)
+    let bool body_has_trivia ← t_idx.block_has_trivia(stmt_hirs, null, entry.end)
+
+    if entry.stmts.length() ≡ 0 and ¬ body_has_trivia {
+        out.write(" {}")
+        write_inline_run(inl, m.interner, mut out)
+
+        if inl ⊭ none and trl ⊭ none {
+            out.ensure_line_start()
+        }
+
+        write_trailing_run(trl, m.interner, mut out)
+        out.ensure_line_start()
+        return true
+    }
+
+    out.write(" {")
+    write_inline_run(inl, m.interner, mut out)
+    out.newline()
+    out.indent()
+    mut bool wrote_stmt ← false
+
+    for from entry.stmts let stmt_id {
+        emit_stmt_with_trivia(ctx, hooks, names, stmt_id, wrote_stmt, t_idx, mut out)
+        wrote_stmt ← true
+    }
+
+    write_block_end_trivia(entry.end, t_idx, m.interner, mut out)
+    out.dedent()
+    out.write("}")
+    write_trailing_run(trl, m.interner, mut out)
+    attach_block_end_after_brace(entry.end, t_idx, m.interner, mut out)
+    return true
+}
+
+fn emit_entry_with_trivia(st.PrinterContext ctx, mod.PrinterHooks hooks, names_mod.NameTable names, hir.HirModule m, pres.HirPresentation presentation, bool wrote_any, trivia_mod.TriviaIndex t_idx, mut w.CodeWriter out) → bool ⇥ st.PrinterError {
+    let hir.HirBlockId ∪ none entry_id ← m.entry
+
+    if entry_id ⊨ none then return wrote_any
+
+    let hir.HirBlock entry ← ctx.lookup_block(entry_id)
+
+    if entry_is_explicit(m, presentation, entry) {
+        return emit_explicit_entry(ctx, hooks, names, m, entry, wrote_any, t_idx, mut out)
+    }
+
+    if entry.stmts.length() ≡ 0 then return wrote_any
+
+    if wrote_any {
+        out.newline()
+    }
+
+    mut bool wrote_stmt ← false
+
+    for from entry.stmts let stmt_id {
+        emit_stmt_with_trivia(ctx, hooks, names, stmt_id, wrote_stmt, t_idx, mut out)
+        wrote_stmt ← true
+    }
+
+    return true
+}
+
+fn emit_program_end_trivia(bool wrote_any, trivia_mod.TriviaIndex t_idx, symbol.Interner interner, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let list<pres.HirTrivia> ∪ none lead ← t_idx.program_end_trivia()
+    let list<pres.HirTrivia> ∪ none inl ← t_idx.program_end_inline_trivia()
+    let list<pres.HirTrivia> ∪ none trl ← t_idx.program_end_trailing_trivia()
+
+    if lead ⊭ none {
+        write_lead_run(lead, interner, ¬ wrote_any, wrote_any, mut out)
+    }
+    elif wrote_any and t_idx.has_blank_line_before_anchor(t_idx.program_end_anchor()) {
+        out.newline()
+    }
+
+    write_inline_run(inl, interner, mut out)
+
+    if inl ⊭ none and trl ⊭ none {
+        out.ensure_line_start()
+    }
+
+    write_trailing_run(trl, interner, mut out)
+
+    if inl ⊭ none or trl ⊭ none {
+        out.ensure_line_start()
+    }
+}
+
+class EmitBodyOutcome {
+    let string code
+    let unsigned item_count
+    let bool entry_explicit
+    let unsigned type_witness_count
+    let unsigned trivia_anchor_count
+}
+
+fn emit_module_body(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, st.FormatStyle style, unsigned ∪ none width, st.ImportedSpellings imported, st.NormalizerSet normalizers, list<hir.HirItemId> item_ids) → EmitBodyOutcome ⇥ st.PrinterError {
+    reject_error_exprs(m)
+    let hir.HirModule eff_m ← hir.HirModule { presentation ← presentation } from m
+    let st.PresentationIndex pidx ← st.presentation_index_from(presentation, eff_m.interner)
+    let st.ModuleDefIndex midx ← st.module_def_index_from(eff_m, imported)
+    let trivia_mod.TriviaIndex t_idx ← trivia_mod.trivia_index_from_presentation(presentation)
+    let names_mod.NameTable names ← names_mod.collect_names_with_imported(eff_m, imported)
+    let st.RenderState rstate ← st.render_state_new()
+    let unsigned ∪ none effective_width ← when (width ⊭ none and width ≡ 0) then null else width
+    let st.PrinterContext ctx ← st.printer_context_new(eff_m, surface, style, effective_width, imported, normalizers, pidx, midx, rstate)
+    let mod.PrinterHooks hooks ← wired_hooks()
+    mut w.CodeWriter out ← w.new_writer()
+    mut bool wrote_any ← false
+    mut unsigned emitted_items ← 0
+
+    for from item_ids let item_id {
+        let hir.HirItem item ← ctx.lookup_item(item_id)
+
+        if ids.def_id_is_builtin(item.def_id) then continue
+
+        emit_item_with_trivia(ctx, hooks, names, item, item_id, wrote_any, t_idx, mut out)
+        wrote_any ← true
+        emitted_items ← emitted_items + 1
+    }
+
+    let bool wrote_after_entry ← emit_entry_with_trivia(ctx, hooks, names, eff_m, presentation, wrote_any, t_idx, mut out)
+    emit_program_end_trivia(wrote_after_entry, t_idx, eff_m.interner, mut out)
+    let st.PrinterError ∪ none deferred ← rstate.take_error()
+
+    if deferred ⊭ none then throw deferred
+
+    let unsigned type_witness_count ← presentation.authored_types.length() ↦ unsigned
+    let unsigned trivia_anchor_count ← presentation.trivia.attachments.length() ↦ unsigned
+    let bool explicit_entry ← pres.entry_is_explicit(presentation.trivia.entry) or eff_m.entry_is_async or eff_m.entry_args_name ⊭ none
+    return EmitBodyOutcome { code ← out.finish(), item_count ← emitted_items, entry_explicit ← explicit_entry, type_witness_count ← type_witness_count, trivia_anchor_count ← trivia_anchor_count }
+}
+
+fn wrap_printer_err(st.PrinterError err) → ReemitError {
+    return variant PrinterFailure { message ← err.message, issue ← st.printer_error_issue(err), detail ← err.message }
+}
+
+# --- Section & document metadata helpers ---
+
+@ public
+fn section_kind_name(doc.SectionKind kind) → string {
+    match kind {
+        case doc.SectionKind.Shebang then return "shebang"
+        case doc.SectionKind.Toml then return "toml"
+        case doc.SectionKind.License then return "license"
+        case doc.SectionKind.LatexExplain then return "latex_explain"
+        case doc.SectionKind.Faber then return "faber"
+        case doc.SectionKind.FaberTest then return "faber_test"
+        case doc.SectionKind.StreamText then return "stream_text"
+        case doc.SectionKind.StreamJson then return "stream_json"
+        case doc.SectionKind.StreamJsonl then return "stream_jsonl"
+        case doc.SectionKind.StreamBase64 then return "stream_base64"
+        case doc.SectionKind.SexpHir then return "sexp_hir"
+        case doc.SectionKind.SexpAir then return "sexp_air"
+        case doc.SectionKind.SexpMir then return "sexp_mir"
+        case doc.SectionKind.SexpKir then return "sexp_kir"
+        case doc.SectionKind.SexpLir then return "sexp_lir"
+        case doc.SectionKind.LeanModel then return "lean_model"
+        case doc.SectionKind.LeanProof then return "lean_proof"
+        case doc.SectionKind.Signature then return "signature"
+    }
+}
+
+fn is_faber_section_kind(doc.SectionKind kind) → bool {
+    match kind {
+        case doc.SectionKind.Faber then return true
+        case doc.SectionKind.FaberTest then return true
+        default then return false
+    }
+}
+
+@ public
+fn document_input_from_peeled(doc.PeeledDocument peeled, hir.HirModule ∪ none program_hir, pres.HirPresentation ∪ none program_pres, list<hir.HirModule> test_hirs, list<pres.HirPresentation> test_presentations, string ∪ none self_test_specifier coalesce null, bool require_self_import coalesce false) → DocumentHirInput {
+    mut list<NonprogramSectionMeta> nonprog ← empty
+    mut list<ReemitSlot> slots ← empty
+    mut signed test_count ← 0
+
+    for from peeled.ordered_sections at [order_idx] let sec {
+        if sec.kind ≡ doc.SectionKind.Faber {
+            slots.append(ReemitSlot { kind ← ReemitSlotKind.Program, index ← 0, label ← "faber" })
+        }
+        elif sec.kind ≡ doc.SectionKind.FaberTest {
+            slots.append(ReemitSlot { kind ← ReemitSlotKind.TestSection, index ← test_count, label ← "faber test" })
+            test_count ↑
+        }
+        elif ¬ is_faber_section_kind(sec.kind) {
+            let signed np_idx ← nonprog.length()
+            let string kname ← section_kind_name(sec.kind)
+            nonprog.append(NonprogramSectionMeta { kind_name ← kname, format ← sec.format, name ← sec.name, digest ← sec.digest, line ← sec.line, order_index ← order_idx, content ← sec.content })
+            slots.append(ReemitSlot { kind ← ReemitSlotKind.Nonprogram, index ← np_idx, label ← kname })
+        }
+    }
+
+    if test_count ≡ 0 and peeled.test_section ⊭ none {
+        test_count ← 1
+    }
+
+    return DocumentHirInput { program_hir ← program_hir, program_pres ← program_pres, test_hirs ← test_hirs, test_presentations ← test_presentations, expected_test_sections ← test_count, has_program ← peeled.has_program, self_test_specifier ← self_test_specifier, require_self_import ← require_self_import, nonprogram_sections ← nonprog, ordered_slots ← slots, shebang ← peeled.shebang, frontmatter_text ← peeled.frontmatter_text }
+}
+
+# --- Public section & document re-emission entry points (for #5045 / F8) ---
+
+@ public
+fn reemit_program_with_surface(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null, signed order_index coalesce 0) → ReemittedSection ⇥ ReemitError {
+    let st.FormatStyle eff_style ← style ⁇ st.FormatStyle.Canonical
+    let st.ImportedSpellings imp ← imported ⁇ st.imported_spellings_empty()
+    let st.NormalizerSet norm ← normalizers ⁇ st.normalizer_set_empty()
+    let EmitBodyOutcome out
+
+    do {
+        out ← emit_module_body(m, presentation, surface, eff_style, width, imp, norm, m.root_items)
+    }
+    catch err {
+        throw wrap_printer_err(err)
+    }
+
+    let ReemitProvenance prov ← ReemitProvenance { source_kind ← PROVENANCE_HIR_EMISSION, generator_invoked ← true, generator_substituted ← false, from_source_bytes ← false, locale_id ← surface.pack_id(), unit_value ← m.unit.value, item_count ← out.item_count, stripped_self_import_count ← 0, entry_explicit ← out.entry_explicit, type_witness_count ← out.type_witness_count, trivia_anchor_count ← out.trivia_anchor_count }
+    return ReemittedSection { role ← ReemitSectionRole.Program, order_index ← order_index, section_name ← "faber", code ← out.code, stripped_self_imports ← 0, provenance ← prov }
+}
+
+@ public
+fn reemit_program_hir(hir.HirModule m, pres.HirPresentation presentation, pk.LocalePack pack, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null, signed order_index coalesce 0) → ReemittedSection ⇥ ReemitError {
+    return reemit_program_with_surface(m, presentation, st.locale_surface_from_pack(pack), style, width, imported, normalizers, order_index)
+}
+
+@ public
+fn reemit_test_with_surface(hir.HirModule m, pres.HirPresentation presentation, st.LocaleSurface surface, string ∪ none self_test_specifier coalesce null, bool require_self_import coalesce false, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null, signed order_index coalesce 0) → ReemittedSection ⇥ ReemitError {
+    let FilteredModule filtered ← filter_synthetic_self_imports(m, self_test_specifier, require_self_import)
+    let st.FormatStyle eff_style ← style ⁇ st.FormatStyle.Canonical
+    let st.ImportedSpellings imp ← imported ⁇ st.imported_spellings_empty()
+    let st.NormalizerSet norm ← normalizers ⁇ st.normalizer_set_empty()
+    let EmitBodyOutcome out
+
+    do {
+        out ← emit_module_body(m, presentation, surface, eff_style, width, imp, norm, filtered.kept_items)
+    }
+    catch err {
+        throw wrap_printer_err(err)
+    }
+
+    let unsigned stripped_u ↤ filtered.stripped_count ⊥ 0
+    let ReemitProvenance prov ← ReemitProvenance { source_kind ← PROVENANCE_HIR_EMISSION, generator_invoked ← true, generator_substituted ← false, from_source_bytes ← false, locale_id ← surface.pack_id(), unit_value ← m.unit.value, item_count ← out.item_count, stripped_self_import_count ← stripped_u, entry_explicit ← out.entry_explicit, type_witness_count ← out.type_witness_count, trivia_anchor_count ← out.trivia_anchor_count }
+    return ReemittedSection { role ← ReemitSectionRole.TestSection, order_index ← order_index, section_name ← "faber test", code ← out.code, stripped_self_imports ← filtered.stripped_count, provenance ← prov }
+}
+
+@ public
+fn reemit_test_hir(hir.HirModule m, pres.HirPresentation presentation, pk.LocalePack pack, string ∪ none self_test_specifier coalesce null, bool require_self_import coalesce false, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null, signed order_index coalesce 0) → ReemittedSection ⇥ ReemitError {
+    return reemit_test_with_surface(m, presentation, st.locale_surface_from_pack(pack), self_test_specifier, require_self_import, style, width, imported, normalizers, order_index)
+}
+
+fn validate_document_input(DocumentHirInput input) → void ⇥ ReemitError {
+    if input.has_program and input.program_hir ⊨ none {
+        throw variant MissingProgramHir { message ← "declared program section is missing its HIR module" }
+    }
+
+    if input.has_program and input.program_pres ⊨ none {
+        throw variant DocumentSectionError { message ← "declared program section is missing its presentation sidecar", detail ← "missing_program_presentation" }
+    }
+
+    if input.test_hirs.length() ≺ input.expected_test_sections {
+        let unsigned missing_idx ← input.test_hirs.length() ↦ unsigned
+        throw variant MissingTestHir { message ← "declared test section § is missing its HIR body (have §, expected §)"(missing_idx, input.test_hirs.length(), input.expected_test_sections), section_index ← missing_idx, section_name ← "faber test" }
+    }
+
+    if input.test_presentations.length() ≢ input.test_hirs.length() {
+        throw variant DocumentSectionError { message ← "test section presentation count (§) does not match test HIR count (§)"(input.test_presentations.length(), input.test_hirs.length()), detail ← "presentation_count_mismatch" }
+    }
+}
+
+fn build_default_slots(DocumentHirInput input) → list<ReemitSlot> {
+    mut list<ReemitSlot> slots ← empty
+
+    for from input.nonprogram_sections at [i] let meta {
+        slots.append(ReemitSlot { kind ← ReemitSlotKind.Nonprogram, index ← i, label ← meta.kind_name })
+    }
+
+    if input.has_program {
+        slots.append(ReemitSlot { kind ← ReemitSlotKind.Program, index ← 0, label ← "faber" })
+    }
+
+    for exclusive input.test_hirs.length() let i {
+        slots.append(ReemitSlot { kind ← ReemitSlotKind.TestSection, index ← i, label ← "faber test" })
+    }
+
+    return slots
+}
+
+fn order_faber_sections(list<ReemitSlot> slots, ReemittedSection ∪ none program_sec, list<ReemittedSection> test_secs) → list<ReemittedSection> {
+    mut list<ReemittedSection> ordered ← empty
+
+    for from slots let slot {
+        match slot.kind {
+            case ReemitSlotKind.Program {
+                if program_sec ⊭ none {
+                    ordered.append(program_sec)
+                }
+            }
+            case ReemitSlotKind.TestSection {
+                if slot.index ≽ 0 and slot.index ≺ test_secs.length() {
+                    ordered.append(test_secs[slot.index])
+                }
+            }
+            case ReemitSlotKind.Nonprogram then pass
+        }
+    }
+
+    return ordered
+}
+
+fn aggregate_provenance(st.LocaleSurface surface, ReemittedSection ∪ none program_sec, list<ReemittedSection> test_secs) → ReemitProvenance {
+    mut unsigned item_count ← 0
+    mut unsigned stripped_count ← 0
+    mut bool entry_explicit ← false
+    mut unsigned type_witnesses ← 0
+    mut unsigned trivia_anchors ← 0
+    mut unsigned unit_val ← 0
+
+    if program_sec ⊭ none {
+        unit_val ← program_sec.provenance.unit_value
+        item_count ← item_count + program_sec.provenance.item_count
+        entry_explicit ← program_sec.provenance.entry_explicit
+        type_witnesses ← type_witnesses + program_sec.provenance.type_witness_count
+        trivia_anchors ← trivia_anchors + program_sec.provenance.trivia_anchor_count
+    }
+
+    for from test_secs let tsec {
+        if program_sec ⊨ none and unit_val ≡ 0 {
+            unit_val ← tsec.provenance.unit_value
+        }
+
+        item_count ← item_count + tsec.provenance.item_count
+        stripped_count ← stripped_count + tsec.provenance.stripped_self_import_count
+        type_witnesses ← type_witnesses + tsec.provenance.type_witness_count
+        trivia_anchors ← trivia_anchors + tsec.provenance.trivia_anchor_count
+    }
+
+    return ReemitProvenance { source_kind ← PROVENANCE_HIR_EMISSION, generator_invoked ← true, generator_substituted ← false, from_source_bytes ← false, locale_id ← surface.pack_id(), unit_value ← unit_val, item_count ← item_count, stripped_self_import_count ← stripped_count, entry_explicit ← entry_explicit, type_witness_count ← type_witnesses, trivia_anchor_count ← trivia_anchors }
+}
+
+@ public
+fn reemit_document_with_surface(DocumentHirInput input, st.LocaleSurface surface, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null) → ReemitResult ⇥ ReemitError {
+    validate_document_input(input)
+    let st.FormatStyle eff_style ← style ⁇ st.FormatStyle.Canonical
+    let list<ReemitSlot> slots ← when input.ordered_slots.length() ≻ 0 then input.ordered_slots else build_default_slots(input)
+    mut ReemittedSection ∪ none program_sec ← null
+
+    if input.has_program and input.program_hir ⊭ none and input.program_pres ⊭ none {
+        program_sec ← reemit_program_with_surface(input.program_hir, input.program_pres, surface, eff_style, width, imported, normalizers, 0)
+    }
+
+    mut list<ReemittedSection> test_secs ← empty
+    let signed test_total ← input.test_hirs.length()
+
+    for exclusive test_total let i {
+        let signed order_idx ← when program_sec ⊭ none then i + 1 else i
+        let ReemittedSection tsec ← reemit_test_with_surface(input.test_hirs[i], input.test_presentations[i], surface, input.self_test_specifier, input.require_self_import, eff_style, width, imported, normalizers, order_idx)
+        test_secs.append(tsec)
+    }
+
+    let list<ReemittedSection> ordered_faber ← order_faber_sections(slots, program_sec, test_secs)
+    let bool is_test_only ← (¬ input.has_program) and test_secs.length() ≻ 0
+    let bool is_program_only ← input.has_program and test_secs.length() ≡ 0
+    let bool is_mixed ← input.has_program and test_secs.length() ≻ 0
+    let ReemitProvenance agg_prov ← aggregate_provenance(surface, program_sec, test_secs)
+    return ReemitResult { program ← program_sec, tests ← test_secs, ordered_faber_sections ← ordered_faber, nonprogram_sections ← input.nonprogram_sections, ordered_slots ← slots, shebang ← input.shebang, frontmatter_text ← input.frontmatter_text, test_only ← is_test_only, program_only ← is_program_only, mixed ← is_mixed, provenance ← agg_prov }
+}
+
+@ public
+fn reemit_document_hir(DocumentHirInput input, pk.LocalePack pack, st.FormatStyle ∪ none style coalesce null, unsigned ∪ none width coalesce null, st.ImportedSpellings ∪ none imported coalesce null, st.NormalizerSet ∪ none normalizers coalesce null) → ReemitResult ⇥ ReemitError {
+    return reemit_document_with_surface(input, st.locale_surface_from_pack(pack), style, width, imported, normalizers)
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "radix-hir-faber:writer" let w
+import from "radix-hir-faber:state" let st
+import from "radix-hir-faber:names" let names_mod
+import from "radix-hir-faber:figura" let fig
+import from "radix-hir-faber:decl" let decl_mod
+import from "radix-hir-faber:pattern" let pat_mod
+import from "radix-hir-faber:aggregate" let agg
+import from "radix-hir-faber:shaped" let shaped_mod
+import from "./document" let doc
+import from "./reemit" let re
+
+fn load_surface(string locale_id) → st.LocaleSurface {
+    do {
+        return st.locale_surface_from_pack(pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id))))
+    }
+    catch err {
+        panic "failed to load locale pack '§': §"(locale_id, err)
+    }
+}
+
+fn make_ctx(hir.HirModule m, pres.HirPresentation p, st.LocaleSurface surface) → st.PrinterContext {
+    let st.PresentationIndex pidx ← st.presentation_index_from(p, m.interner)
+    let st.ModuleDefIndex midx ← st.module_def_index_from(m, st.imported_spellings_empty())
+    return st.printer_context_new(m, surface, st.FormatStyle.Canonical, null, st.imported_spellings_empty(), st.normalizer_set_empty(), pidx, midx, st.render_state_new())
+}
+
+fn must_reemit_program(hir.HirModule m, pres.HirPresentation p, st.LocaleSurface surface) → re.ReemittedSection {
+    do {
+        return re.reemit_program_with_surface(m, p, surface)
+    }
+    catch err {
+        panic "unexpected program reemit error: §"(err.message)
+    }
+}
+
+fn must_reemit_test(hir.HirModule m, pres.HirPresentation p, st.LocaleSurface surface, string ∪ none explicit_spec, bool req_spec) → re.ReemittedSection {
+    do {
+        return re.reemit_test_with_surface(m, p, surface, explicit_spec, req_spec)
+    }
+    catch err {
+        panic "unexpected test reemit error: §"(err.message)
+    }
+}
+
+fn must_reemit_doc(re.DocumentHirInput input, st.LocaleSurface surface) → re.ReemitResult {
+    do {
+        return re.reemit_document_with_surface(input, surface)
+    }
+    catch err {
+        panic "unexpected doc reemit error: §"(err.message)
+    }
+}
+
+fn reemit_doc_err_issue(re.DocumentHirInput input, st.LocaleSurface surface) → string {
+    do {
+        let re.ReemitResult ? ← re.reemit_document_with_surface(input, surface)
+        return "ok"
+    }
+    catch err {
+        return re.reemit_error_issue(err)
+    }
+}
+
+fn reemit_test_err_issue(hir.HirModule m, pres.HirPresentation p, st.LocaleSurface surface, string ∪ none explicit_spec, bool req_spec) → string {
+    do {
+        let re.ReemittedSection ? ← re.reemit_test_with_surface(m, p, surface, explicit_spec, req_spec)
+        return "ok"
+    }
+    catch err {
+        return re.reemit_error_issue(err)
+    }
+}
+
+fn must_add_literal_fn(mut hir.HirModule m, string fn_name, u64 value) → void {
+    do {
+        let hir.HirItemId ? ← hir.build_typed_literal_fn(mut m, fn_name, value, table.Signed, span_mod.span_default())
+    }
+    catch err {
+        panic "failed to build literal fn '§': §"(fn_name, err)
+    }
+}
+
+fn add_import(mut hir.HirModule m, string path, bool selective, list<string> member_names) → hir.HirItemId {
+    let span_mod.Span s0 ← span_mod.span_default()
+    let ids.DefId imp_def ← hir.module_alloc_user_def(mut m)
+    let symbol.SymbolId path_sym ← hir.module_intern(m, path)
+    mut list<hir.HirImportItem> entries ← empty
+
+    for from member_names let nm {
+        let ids.DefId mem_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId mem_sym ← hir.module_intern(m, nm)
+        entries.append(hir.HirImportItem { def_id ← mem_def, name ← mem_sym, alias ← null })
+    }
+
+    return hir.module_add_item(mut m, imp_def, variant hir.HirItemKind.Import { path ← path_sym, selective ← selective, items ← entries }, s0) ⊥ hir.HirItemId { unit ← m.unit, index ← 0 }
+}
+
+fn build_wired_dispatch_module(ids.UnitId u) → hir.HirModule {
+    mut hir.HirModule m ← hir.module_new(u)
+    let span_mod.Span s0 ← span_mod.span_default()
+    let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+    let ids.TypeId bool_ty ← table.table_primitive(m.types, table.Bool)
+    let hir.HirTypeAnnId i64_ann ← hir.module_add_type_ann(mut m, i64_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+    let _ ? ← add_import(mut m, "./math_util", true, ["scale"])
+
+    # fn compute(signed x) → signed { if x ≻ 0 { return x + 1 } else { return 0 } }
+    let ids.DefId fn_def ← hir.module_alloc_user_def(mut m)
+    let ids.DefId x_def ← hir.module_alloc_user_def(mut m)
+    let symbol.SymbolId fn_sym ← hir.module_intern(m, "compute")
+    let symbol.SymbolId x_sym ← hir.module_intern(m, "x")
+    let hir.HirParam p_x ← hir.HirParam { def_id ← x_def, name ← x_sym, ty ← i64_ann, mode ← hir.HirParamMode.Owned, optional ← false, default_expr ← null, span ← s0 }
+    let hir.HirExprId x_ref1 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← x_def }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+    let hir.HirExprId lit0 ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+    let hir.HirExprId cond ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.HirBinOp.Gt, left ← x_ref1, right ← lit0 }, bool_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+    let hir.HirExprId x_ref2 ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← x_def }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+    let hir.HirExprId lit1 ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+    let hir.HirExprId add_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Binary { op ← hir.HirBinOp.Add, left ← x_ref2, right ← lit1 }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+    let hir.HirStmtId then_ret ← hir.module_add_return_stmt(mut m, add_expr, s0) ⊥ hir.HirStmtId { unit ← u, index ← 0 }
+    let hir.HirBlockId then_blk ← hir.module_add_block(mut m, [then_ret], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+    let hir.HirExprId lit0_else ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+    let hir.HirStmtId else_ret ← hir.module_add_return_stmt(mut m, lit0_else, s0) ⊥ hir.HirStmtId { unit ← u, index ← 0 }
+    let hir.HirBlockId else_blk ← hir.module_add_block(mut m, [else_ret], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+    let hir.HirExprId if_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.If { cond ← cond, then_block ← then_blk, else_block ← else_blk }, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+    let hir.HirStmtId if_stmt ← hir.module_add_stmt(mut m, variant hir.HirStatementKind.Expr { expr ← if_expr }, s0)
+    let hir.HirBlockId body ← hir.module_add_block(mut m, [if_stmt], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+    let hir.HirItemId ? ← hir.module_add_fn(mut m, fn_def, fn_sym, [p_x], i64_ann, null, body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+    # class Box { let signed value }
+    let ids.DefId st_def ← hir.module_alloc_user_def(mut m)
+    let ids.DefId fd_def ← hir.module_alloc_user_def(mut m)
+    let symbol.SymbolId st_sym ← hir.module_intern(m, "Box")
+    let symbol.SymbolId fd_sym ← hir.module_intern(m, "value")
+    let hir.HirField f_val ← hir.HirField { def_id ← fd_def, name ← fd_sym, ty ← i64_ann, init ← null, span ← s0 }
+    let hir.HirItemId ? ← hir.module_add_item(mut m, st_def, variant hir.HirItemKind.Struct { name ← st_sym, fields ← [f_val], methods ← empty }, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+
+    # explicit entry: main exit 0 { pass }
+    let hir.HirExprId exit0 ← hir.module_add_int_literal(mut m, 0, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+    let hir.HirStmtId p_stmt ← hir.module_add_pass_stmt(mut m, s0)
+    let hir.HirBlockId entry_blk ← hir.module_add_block(mut m, [p_stmt], exit0, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+    hir.module_set_entry_explicit(mut m, entry_blk, false, null, null) ⊥ pass
+    return m
+}
+
+fn attach_comment_run(mut pres.HirPresentation p, pres.HirSourceAnchorId anchor, list<pres.HirTrivia> lead, list<pres.HirTrivia> inl, list<pres.HirTrivia> trl) → void {
+    do {
+        pres.try_attach_trivia(mut p.trivia, pres.HirTriviaAttachment { anchor ← anchor, leading ← lead, inline_trivia ← inl, trailing ← trl })
+    }
+    catch err {
+        panic "attach_comment_run failed: §"(err)
+    }
+}
+
+fn build_trivia_module(ids.UnitId u) → hir.HirModule {
+    mut hir.HirModule m ← hir.module_new(u)
+    let span_mod.Span s0 ← span_mod.span_default()
+    let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+    let hir.HirTypeAnnId i64_ann ← hir.module_add_type_ann(mut m, i64_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+
+    let ids.DefId fn_def ← hir.module_alloc_user_def(mut m)
+    let symbol.SymbolId fn_sym ← hir.module_intern(m, "greet")
+    let hir.HirExprId lit7 ← hir.module_add_int_literal(mut m, 7, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+    let hir.HirStmtId ret_stmt_id ← hir.module_add_return_stmt(mut m, lit7, s0) ⊥ hir.HirStmtId { unit ← u, index ← 0 }
+    let hir.HirStatement ret_stmt ← hir.module_stmt(m, ret_stmt_id) ⊥ hir.HirStatement { id ← ret_stmt_id, hir_id ← ids.hir_id_new(u, 1), kind ← variant hir.HirStatementKind.Pass, span ← s0 }
+    let pres.HirSourceAnchorId end_anchor ← pres.trivia_mint_anchor(mut m.presentation.trivia)
+    let pres.HirBlockEnd blk_end ← pres.HirBlockEnd { id ← end_anchor, span ← s0 }
+
+    do {
+        pres.try_register_block_end(mut m.presentation.trivia, blk_end)
+        pres.try_register_owner(mut m.presentation.trivia, pres.HirTriviaOwner { id ← end_anchor, kind ← pres.HirTriviaOwnerKind.BlockEnd, semantic ← null })
+    }
+    catch err {
+        panic "block_end registration failed: §"(err)
+    }
+    let hir.HirBlockId body ← hir.module_add_block(mut m, [ret_stmt_id], null, s0, blk_end) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+    let hir.HirItemId fn_item_id ← hir.module_add_fn(mut m, fn_def, fn_sym, empty, i64_ann, null, body, s0) ⊥ hir.HirItemId { unit ← u, index ← 0 }
+    let hir.HirItem fn_item ← hir.module_item(m, fn_item_id) ⊥ hir.HirItem { id ← fn_item_id, hir_id ← ids.hir_id_new(u, 2), def_id ← fn_def, kind ← variant hir.HirItemKind.Enum { name ← fn_sym, variants ← empty }, span ← s0 }
+
+    let symbol.SymbolId c_lead ← hir.module_intern(m, " leading item comment")
+    let symbol.SymbolId c_stmt ← hir.module_intern(m, " statement lead")
+    let symbol.SymbolId c_inline ← hir.module_intern(m, " inline note")
+    let symbol.SymbolId c_trail ← hir.module_intern(m, " trailing note")
+    let symbol.SymbolId c_end ← hir.module_intern(m, " block end")
+    let symbol.SymbolId c_prog_end ← hir.module_intern(m, " program end")
+
+    let pres.HirSourceAnchorId fn_anchor ← pres.trivia_mint_anchor(mut m.presentation.trivia)
+    pres.try_register_owner(mut m.presentation.trivia, pres.HirTriviaOwner { id ← fn_anchor, kind ← pres.HirTriviaOwnerKind.Item, semantic ← variant pres.HirOwnerRef.Hir { id ← fn_item.hir_id } }) ⊥ pass
+    attach_comment_run(mut m.presentation, fn_anchor, [variant pres.HirTrivia.Newline { span ← s0 }, variant pres.HirTrivia.CommentLine { text ← c_lead, span ← s0 }], empty, empty)
+
+    let pres.HirSourceAnchorId s_anchor ← pres.trivia_mint_anchor(mut m.presentation.trivia)
+    pres.try_register_owner(mut m.presentation.trivia, pres.HirTriviaOwner { id ← s_anchor, kind ← pres.HirTriviaOwnerKind.Statement, semantic ← variant pres.HirOwnerRef.Hir { id ← ret_stmt.hir_id } }) ⊥ pass
+    attach_comment_run(mut m.presentation, s_anchor, [variant pres.HirTrivia.CommentLine { text ← c_stmt, span ← s0 }], [variant pres.HirTrivia.InlineComment { text ← c_inline, span ← s0 }], [variant pres.HirTrivia.TrailingComment { text ← c_trail, span ← s0 }])
+
+    attach_comment_run(mut m.presentation, end_anchor, [variant pres.HirTrivia.CommentLine { text ← c_end, span ← s0 }], empty, empty)
+
+    let pres.HirSourceAnchorId p_end_anchor ← pres.trivia_mint_anchor(mut m.presentation.trivia)
+
+    do {
+        pres.try_set_program_end(mut m.presentation.trivia, pres.HirModuleEnd { id ← p_end_anchor, span ← s0 })
+        pres.try_register_owner(mut m.presentation.trivia, pres.HirTriviaOwner { id ← p_end_anchor, kind ← pres.HirTriviaOwnerKind.ProgramEnd, semantic ← null })
+    }
+    catch err {
+        panic "program_end registration failed: §"(err)
+    }
+
+    attach_comment_run(mut m.presentation, p_end_anchor, [variant pres.HirTrivia.Newline { span ← s0 }, variant pres.HirTrivia.Newline { span ← s0 }, variant pres.HirTrivia.CommentLine { text ← c_prog_end, span ← s0 }], empty, empty)
+    return m
+}
+
+fn build_test_module_with_imports(ids.UnitId u, string fn_name, list<string> import_paths) → hir.HirModule {
+    mut hir.HirModule m ← hir.module_new(u)
+
+    for from import_paths let p {
+        let _ ? ← add_import(mut m, p, true, ["helper"])
+    }
+
+    must_add_literal_fn(mut m, fn_name, 1)
+    return m
+}
+
+describe "F7-01..F7-06 wired radix-hir-faber printer families (en/la)" {
+    test "F7-01 wires decl, stmt, expr, ops, types, names, literal, state, writer in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(10)
+        let hir.HirModule m ← build_wired_dispatch_module(u)
+        let re.ReemittedSection en_sec ← must_reemit_program(m, m.presentation, load_surface("en"))
+        let re.ReemittedSection la_sec ← must_reemit_program(m, m.presentation, load_surface("la"))
+
+        assert en_sec.code.contains(«import from "./math_util" let { scale }»)
+        assert en_sec.code.contains("fn compute(signed x) → signed")
+        assert en_sec.code.contains("if x ≻ 0 {")
+        assert en_sec.code.contains("return x + 1")
+        assert en_sec.code.contains("class Box {")
+        assert en_sec.code.contains("main exit 0 {")
+        assert en_sec.provenance.source_kind ≡ "hir_emission"
+        assert ¬ en_sec.provenance.from_source_bytes
+        assert en_sec.provenance.entry_explicit
+
+        assert la_sec.code.contains(«importa ex "./math_util" sit { scale }»)
+        assert la_sec.code.contains("functio compute(signatus x) → signatus")
+        assert la_sec.code.contains("si x ≻ 0 {")
+        assert la_sec.code.contains("redde x + 1")
+        assert la_sec.code.contains("genus Box {")
+        assert la_sec.code.contains("incipit exitus 0 {")
+    }
+
+    test "F7-02..F7-05 wires pattern, aggregate, shaped, proba, and figura helpers in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(11)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let hir.HirExprId lit1 ← hir.module_add_int_literal(mut m, 1, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId lit2 ← hir.module_add_int_literal(mut m, 2, i64_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId arr_id ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Array { elements ← [lit1, lit2] }, null, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirPatternId p_wild ← hir.module_add_pattern(mut m, variant hir.HirPatternKind.Wildcard, s0) ⊥ hir.HirPatternId { unit ← u, index ← 0 }
+        let hir.HirStmtId pass_s ← hir.module_add_pass_stmt(mut m, s0)
+        let hir.HirBlockId p_blk ← hir.module_add_block(mut m, [pass_s], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let symbol.SymbolId test_nm ← hir.module_intern(m, "wired case")
+        let symbol.SymbolId x_sym ← hir.module_intern(m, "x")
+        let names_mod.NameTable names ← names_mod.collect_names(m) ⊥ names_mod.name_table_empty(u)
+        let st.LocaleSurface en ← load_surface("en")
+        let st.LocaleSurface la ← load_surface("la")
+        let st.PrinterContext en_ctx ← make_ctx(m, m.presentation, en)
+        let st.PrinterContext la_ctx ← make_ctx(m, m.presentation, la)
+
+        # aggregate.fab
+        mut w.CodeWriter w_agg ← w.new_writer()
+        re.emit_aggregate_node(en_ctx, names, arr_id, mut w_agg) ⊥ pass
+        assert w_agg.finish() ≡ "[1, 2]"
+
+        # pattern.fab (en + la)
+        mut w.CodeWriter w_pat_en ← w.new_writer()
+        re.emit_match_node(en_ctx, names, [lit1], [pat_mod.match_arm_block([p_wild], p_blk)], false, false, false, mut w_pat_en) ⊥ pass
+        assert w_pat_en.finish().contains("match 1 {")
+        assert w_pat_en.finish().contains("pass")
+
+        mut w.CodeWriter w_pat_la ← w.new_writer()
+        re.emit_match_node(la_ctx, names, [lit1], [pat_mod.match_arm_block([p_wild], p_blk)], false, false, false, mut w_pat_la) ⊥ pass
+        assert w_pat_la.finish().contains("discerne 1 {")
+        assert w_pat_la.finish().contains("tacet")
+
+        # shaped.fab (en + la reduction)
+        let shaped_mod.ReductionSpec rspec ← shaped_mod.ReductionSpec { owner ← ids.hir_id_new(u, 99), op ← shaped_mod.reduction_op_sum(), range_source ← null, source ← arr_id, lockstep_sources ← empty, coordinates ← empty, group ← null, thread_dir ← null, binders ← [x_sym], mutable ← false, filter ← null, block_body ← null, expr_body ← lit2, identity ← null, coalesce_each ← false }
+        mut w.CodeWriter w_red_en ← w.new_writer()
+        re.emit_reduction_node(en_ctx, names, rspec, mut w_red_en) ⊥ pass
+        assert w_red_en.finish().contains("∑")
+        assert w_red_en.finish().contains("from [1, 2]")
+
+        mut w.CodeWriter w_red_la ← w.new_writer()
+        re.emit_reduction_node(la_ctx, names, rspec, mut w_red_la) ⊥ pass
+        assert w_red_la.finish().contains("∑")
+        assert w_red_la.finish().contains("ex [1, 2]")
+
+        # decl.fab proba spec wired with real block emitter
+        let decl_mod.ProbaSpec proba ← decl_mod.ProbaSpec { annotations ← empty, name ← test_nm, modifiers ← empty, is_async ← false, body ← p_blk }
+        mut w.CodeWriter w_pr_en ← w.new_writer()
+        re.emit_proba_decl_node(en_ctx, names, proba, mut w_pr_en) ⊥ pass
+        assert w_pr_en.finish().contains(«test "wired case" {»)
+
+        mut w.CodeWriter w_pr_la ← w.new_writer()
+        re.emit_proba_decl_node(la_ctx, names, proba, mut w_pr_la) ⊥ pass
+        assert w_pr_la.finish().contains(«proba "wired case" {»)
+
+        # figura.fab
+        let ids.IndexId idx_id ← fig.intern_literal_index(mut m.types, 4)
+        let table.IndexExpr idx_expr ← table.table_get_index(m.types, idx_id) ⊥ variant Unspecified
+        let fig.IndexKind ik ← re.inspect_index_shape(idx_expr)
+        assert ik ≡ fig.IndexKind.Lit
+
+        # ops.fab
+        assert (re.emit_binop_token(hir.HirBinOp.Add, en) ⊥ "") ≡ "+"
+    }
+
+    test "F7-06 preserves authored type witnesses in en and la" {
+        let ids.UnitId u ← ids.unit_id_new(12)
+        mut hir.HirModule m ← hir.module_new(u)
+        let ids.TypeId i64_ty ← table.table_primitive(m.types, table.Signed)
+        let pres.HirTypeSite site ← pres.HirTypeSite { owner ← variant pres.HirOwnerRef.Hir { id ← ids.hir_id_new(u, 1) }, slot ← pres.HirTypeSlot.Return }
+        let pres.HirTypeForm form ← pres.HirTypeForm { ty ← i64_ty, head ← variant pres.HirTypeFormHead.Semantic { level ← pres.HirTypeFormLevel.Canonical }, args ← empty, label ← null }
+        let u32 ? ← pres.presentation_record_type_form(mut m.presentation, site, form) ⊥ 0
+        let st.PrinterContext en_ctx ← make_ctx(m, m.presentation, load_surface("en"))
+        let st.PrinterContext la_ctx ← make_ctx(m, m.presentation, load_surface("la"))
+        let names_mod.NameTable names ← names_mod.collect_names(m) ⊥ names_mod.name_table_empty(u)
+
+        mut w.CodeWriter w_en ← w.new_writer()
+        re.emit_authored_type_at(en_ctx, names, site, i64_ty, mut w_en) ⊥ pass
+        assert w_en.finish() ≡ "signed"
+
+        mut w.CodeWriter w_la ← w.new_writer()
+        re.emit_authored_type_at(la_ctx, names, site, i64_ty, mut w_la) ⊥ pass
+        assert w_la.finish() ≡ "signatus"
+
+        let re.ReemittedSection sec ← must_reemit_program(m, m.presentation, load_surface("en"))
+        assert sec.provenance.type_witness_count ≡ 1
+    }
+}
+
+describe "F7-07 #5289 anchor-based trivia and blank lines (en/la)" {
+    test "F7-07 preserves leading, inline, trailing, block-end, and program-end comments" {
+        let ids.UnitId u ← ids.unit_id_new(20)
+        let hir.HirModule m ← build_trivia_module(u)
+        let re.ReemittedSection en_sec ← must_reemit_program(m, m.presentation, load_surface("en"))
+        let re.ReemittedSection la_sec ← must_reemit_program(m, m.presentation, load_surface("la"))
+
+        assert en_sec.code.contains("# leading item comment\nfn greet() → signed {\n")
+        assert en_sec.code.contains("    # statement lead\n    return 7 # inline note\n    # trailing note\n")
+        assert en_sec.code.contains("    # block end\n}\n")
+        assert en_sec.code.contains("\n# program end\n")
+        assert ¬ en_sec.code.starts_with("\n")
+        assert en_sec.provenance.trivia_anchor_count ≡ 4
+
+        assert la_sec.code.contains("# leading item comment\nfunctio greet() → signatus {\n")
+        assert la_sec.code.contains("    # statement lead\n    redde 7 # inline note\n    # trailing note\n")
+        assert la_sec.code.contains("    # block end\n}\n")
+        assert la_sec.code.contains("\n# program end\n")
+    }
+}
+
+fn must_peel(string logical_path, string raw) → doc.PeeledDocument {
+    do {
+        return doc.peel_raw_source(logical_path, raw)
+    }
+    catch err {
+        panic "peel failed: §"(doc.document_error_issue(err))
+    }
+}
+
+describe "F7-08..F7-14 document boundaries, self-import stripping, and negative controls" {
+    test "F7-08..F7-09 preserves nonprogram metadata and ordering on program-only doc" {
+        let string raw ← «#!/usr/bin/env fsh↵+++ toml↵locale = "en"↵↵+++ license MIT↵MIT text↵↵+++ faber↵fn main_val() → signed { return 1 }↵↵+++ text stdout↵hello↵»
+        let doc.PeeledDocument peeled ← must_peel("doc.fab", raw)
+        let ids.UnitId u ← ids.unit_id_new(30)
+        mut hir.HirModule prog_m ← hir.module_new(u)
+        must_add_literal_fn(mut prog_m, "main_val", 1)
+        let re.DocumentHirInput input ← re.document_input_from_peeled(peeled, prog_m, prog_m.presentation, empty, empty)
+        let re.ReemitResult res ← must_reemit_doc(input, load_surface("en"))
+
+        assert res.program_only
+        assert ¬ res.test_only
+        assert ¬ res.mixed
+        assert res.shebang ⊭ none
+        assert res.frontmatter_text ⊭ none
+        assert res.nonprogram_sections.length() ≽ 2
+        assert res.program ⊭ none
+        assert res.program.code ≡ "fn main_val() → signed {\n    return 1\n}\n"
+        assert res.ordered_faber_sections.length() ≡ 1
+    }
+
+    test "F7-10 re-emits test-only document with single and multiple test sections (en/la)" {
+        let ids.UnitId u1 ← ids.unit_id_new(31)
+        let ids.UnitId u2 ← ids.unit_id_new(32)
+        let hir.HirModule t1 ← build_test_module_with_imports(u1, "test_one", ["./__faber_convert_self"])
+        let hir.HirModule t2 ← build_test_module_with_imports(u2, "test_two", ["./user_lib"])
+        let re.DocumentHirInput input ← re.DocumentHirInput { program_hir ← null, program_pres ← null, test_hirs ← [t1, t2], test_presentations ← [t1.presentation, t2.presentation], expected_test_sections ← 2, has_program ← false, self_test_specifier ← null, require_self_import ← false, nonprogram_sections ← empty, ordered_slots ← empty, shebang ← null, frontmatter_text ← null }
+
+        let re.ReemitResult en_res ← must_reemit_doc(input, load_surface("en"))
+        let re.ReemitResult la_res ← must_reemit_doc(input, load_surface("la"))
+
+        assert en_res.test_only
+        assert ¬ en_res.program_only
+        assert ¬ en_res.mixed
+        assert en_res.program ⊨ none
+        assert en_res.tests.length() ≡ 2
+        assert ¬ en_res.tests[0].code.contains("__faber_convert_self")
+        assert en_res.tests[0].stripped_self_imports ≡ 1
+        assert en_res.tests[1].code.contains(«import from "./user_lib" let { helper }»)
+        assert en_res.provenance.stripped_self_import_count ≡ 1
+
+        assert la_res.test_only
+        assert ¬ la_res.tests[0].code.contains("__faber_convert_self")
+        assert la_res.tests[1].code.contains(«importa ex "./user_lib" sit { helper }»)
+    }
+
+    test "F7-11 mixed program + sibling test strips only synthetic self-test imports" {
+        let ids.UnitId up ← ids.unit_id_new(40)
+        let ids.UnitId ut ← ids.unit_id_new(41)
+        mut hir.HirModule prog ← hir.module_new(up)
+        must_add_literal_fn(mut prog, "api", 9)
+        let hir.HirModule tst ← build_test_module_with_imports(ut, "check_api", ["./__faber_convert_self_1", "./user_helpers", "./__faber_convert_self_helper"])
+        let re.DocumentHirInput input ← re.DocumentHirInput { program_hir ← prog, program_pres ← prog.presentation, test_hirs ← [tst], test_presentations ← [tst.presentation], expected_test_sections ← 1, has_program ← true, self_test_specifier ← null, require_self_import ← false, nonprogram_sections ← empty, ordered_slots ← empty, shebang ← null, frontmatter_text ← null }
+
+        let re.ReemitResult en_res ← must_reemit_doc(input, load_surface("en"))
+        let re.ReemitResult la_res ← must_reemit_doc(input, load_surface("la"))
+
+        assert en_res.mixed
+        assert ¬ en_res.test_only
+        assert ¬ en_res.program_only
+        assert en_res.ordered_faber_sections.length() ≡ 2
+        assert en_res.ordered_faber_sections[0].role ≡ re.ReemitSectionRole.Program
+        assert en_res.ordered_faber_sections[1].role ≡ re.ReemitSectionRole.TestSection
+        assert en_res.tests[0].stripped_self_imports ≡ 1
+        assert ¬ en_res.tests[0].code.contains(«"./__faber_convert_self_1"»)
+        assert en_res.tests[0].code.contains(«import from "./user_helpers" let { helper }»)
+        assert en_res.tests[0].code.contains(«import from "./__faber_convert_self_helper" let { helper }»)
+
+        assert la_res.mixed
+        assert ¬ la_res.tests[0].code.contains(«"./__faber_convert_self_1"»)
+        assert la_res.tests[0].code.contains(«importa ex "./user_helpers" sit { helper }»)
+        assert la_res.tests[0].code.contains(«importa ex "./__faber_convert_self_helper" sit { helper }»)
+    }
+
+    test "F7-12..F7-13 fails closed on missing test HIR, missing program HIR, and bad self-imports" {
+        let st.LocaleSurface en ← load_surface("en")
+        let ids.UnitId u ← ids.unit_id_new(50)
+        mut hir.HirModule prog ← hir.module_new(u)
+        must_add_literal_fn(mut prog, "ok", 1)
+
+        # Missing declared test section HIR
+        let re.DocumentHirInput miss_test ← re.DocumentHirInput { program_hir ← prog, program_pres ← prog.presentation, test_hirs ← empty, test_presentations ← empty, expected_test_sections ← 1, has_program ← true, self_test_specifier ← null, require_self_import ← false, nonprogram_sections ← empty, ordered_slots ← empty, shebang ← null, frontmatter_text ← null }
+        assert reemit_doc_err_issue(miss_test, en) ≡ "missing_test_hir"
+
+        # Missing declared program HIR
+        let re.DocumentHirInput miss_prog ← re.DocumentHirInput { program_hir ← null, program_pres ← null, test_hirs ← empty, test_presentations ← empty, expected_test_sections ← 0, has_program ← true, self_test_specifier ← null, require_self_import ← false, nonprogram_sections ← empty, ordered_slots ← empty, shebang ← null, frontmatter_text ← null }
+        assert reemit_doc_err_issue(miss_prog, en) ≡ "missing_program_hir"
+
+        # Presentation count mismatch
+        let re.DocumentHirInput bad_pres ← re.DocumentHirInput { program_hir ← null, program_pres ← null, test_hirs ← [prog], test_presentations ← empty, expected_test_sections ← 1, has_program ← false, self_test_specifier ← null, require_self_import ← false, nonprogram_sections ← empty, ordered_slots ← empty, shebang ← null, frontmatter_text ← null }
+        assert reemit_doc_err_issue(bad_pres, en) ≡ "document_section_error"
+
+        # Required synthetic self-import missing
+        assert reemit_test_err_issue(prog, prog.presentation, en, "./__faber_convert_self", true) ≡ "self_import_error"
+
+        # Multiple synthetic self-imports rejected explicitly
+        let hir.HirModule dup_self ← build_test_module_with_imports(ids.unit_id_new(51), "dup", ["./__faber_convert_self", "./__faber_convert_self_2"])
+        assert reemit_test_err_issue(dup_self, dup_self.presentation, en, null, false) ≡ "self_import_error"
+    }
+
+    test "F7-14 provenance proves HIR emission rather than source copying" {
+        let string decoy_source ← «+++ faber↵fn decoy() → signed { return 99999 }↵»
+        let doc.PeeledDocument peeled ← must_peel("decoy.fab", decoy_source)
+        let ids.UnitId u ← ids.unit_id_new(60)
+        mut hir.HirModule m ← hir.module_new(u)
+        must_add_literal_fn(mut m, "actual", 42)
+        let re.DocumentHirInput input ← re.document_input_from_peeled(peeled, m, m.presentation, empty, empty)
+        let re.ReemitResult res ← must_reemit_doc(input, load_surface("en"))
+
+        assert res.program ⊭ none
+        assert res.program.code.contains("fn actual() → signed")
+        assert res.program.code.contains("return 42")
+        assert ¬ res.program.code.contains("decoy")
+        assert ¬ res.program.code.contains("99999")
+        assert res.provenance.source_kind ≡ "hir_emission"
+        assert res.provenance.generator_invoked
+        assert ¬ res.provenance.generator_substituted
+        assert ¬ res.provenance.from_source_bytes
+    }
+}
