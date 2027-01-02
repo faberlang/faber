@@ -952,9 +952,16 @@ fn equal_id_list_ordered(TypeTable t, list<u32> a, list<u32> b, mut list<string>
     return true
 }
 
-fn id_matches_any(TypeTable t, u32 target, list<u32> candidates, mut list<string> active) → bool ⇥ TypeTableError {
-    for from candidates let cand {
-        if equal_child_id(t, target, cand, mut active) then return true
+fn consume_matching_id(TypeTable t, u32 target, list<u32> candidates, mut list<bool> used, mut list<string> active) → bool ⇥ TypeTableError {
+    for from candidates at [j] let cand {
+        if ¬ used[j] {
+            let bool eq ← equal_child_id(t, target, cand, mut active)
+
+            if eq {
+                used[j] ← true
+                return true
+            }
+        }
     }
 
     return false
@@ -963,12 +970,14 @@ fn id_matches_any(TypeTable t, u32 target, list<u32> candidates, mut list<string
 fn equal_id_list_unordered(TypeTable t, list<u32> a, list<u32> b, mut list<string> active) → bool ⇥ TypeTableError {
     if a.length() ≢ b.length() then return false
 
-    for from a let member_a {
-        if ¬ id_matches_any(t, member_a, b, mut active) then return false
+    mut list<bool> used ← empty
+
+    for exclusive b.length() {
+        used.append(false)
     }
 
-    for from b let member_b {
-        if ¬ id_matches_any(t, member_b, a, mut active) then return false
+    for from a let member_a {
+        if ¬ consume_matching_id(t, member_a, b, mut used, mut active) then return false
     }
 
     return true
@@ -2320,6 +2329,10 @@ describe "Review regressions: snapshots, recursive equality, and canonicalizatio
         let ids.TypeId uni_alias ← table_intern(mut t, variant Union { members ← [alias_int.index, str_id.index] })
         let ids.TypeId uni_signed ← table_intern(mut t, variant Union { members ← [str_id.index, signed_id.index] })
         assert (table_equals(t, uni_alias, uni_signed) ⊥ false)
+
+        let ids.TypeId uni_mult_a ← table_intern(mut t, variant Union { members ← [int_id.index, int_id.index, str_id.index] })
+        let ids.TypeId uni_mult_b ← table_intern(mut t, variant Union { members ← [int_id.index, str_id.index, str_id.index] })
+        assert ¬ (table_equals(t, uni_mult_a, uni_mult_b) ⊥ true)
 
         let ids.TypeId cyc_id ← ids.type_id_new(u, table_type_count(t) ↦ u32 ⊥ 0)
         let ids.TypeId ? ← table_intern(mut t, variant Alias { def_raw ← ids.USER_DEF_ID_BASE + 31, target ← cyc_id.index })

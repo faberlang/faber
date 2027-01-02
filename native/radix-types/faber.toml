@@ -10,7 +10,7 @@ kind = "lib"
 targets = ["clif"]
 
 [library]
-provider = "radix_types"
+provider = "radix-types"
 
 [locale]
 locale = "en"
