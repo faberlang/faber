@@ -25,15 +25,52 @@ use super::expr::HirExpressionLoweringVisitor;
 use super::space::SpaceLoweringDescriptor;
 use super::{
     FunctionBuilder, HirExpression, HirExpressionKind, MirAggregateFields, MirAggregateItem, MirAggregateKind,
-    MirBinOp, MirCollectionOp, MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirOperand, MirPlace, MirRuntimeCall,
-    MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind, Primitive, Span, Type, TypeId,
-    inf_literal_constant,
+    MirBinOp, MirCollectionOp, MirConstant, MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace,
+    MirRuntimeCall, MirStatement, MirStatementKind, MirSwitchCase, MirTempId, MirTerminatorKind, MirType, MirValueKind,
+    Primitive, Span, Type, TypeId, inf_literal_constant,
 };
 use radix_types::{
     CompactFieldElementKind, CompactScalarFieldKind, EXACT_COUNT_BUDGET, FieldAddress, FieldLayout,
-    MaskedFieldDomainError, SpaceCardinality, SpaceRef, compact_field_carrier_type, compact_field_element_kind,
+    MaskedFieldDomainError, NumericWidth, ObservedGroupKeyError, SpaceCardinality, SpaceRef,
+    classify_observed_group_key_type, compact_field_carrier_type, compact_field_element_kind,
     compact_scalar_field_kind, masked_field_domain_shape,
 };
+
+/// Observation-local MIR storage for one compact observed-group slot (`#5052`, `#4944`).
+///
+/// Mirrors `ReductionBucket` while keeping the exact semantic `key` attached to the
+/// slot and tracking presence via `seen` independently of `accumulator` content.
+#[allow(dead_code)] // First non-test consumers are #4947 and #4948.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::lower) struct ObservedGroupSlot {
+    /// Exact semantic integer key assigned to this compact slot.
+    pub key: MirTempId,
+    /// Slot accumulator payload (valid only while `seen` is `true`).
+    pub accumulator: MirTempId,
+    /// Independent presence flag (`false` until an observation populates this slot).
+    pub seen: MirTempId,
+}
+
+/// Bounded, observation-local MIR state for an inferred observed-key grouped reduction
+/// (`#5052`, `#4944`, `#4961`).
+///
+/// Sized strictly by `input_bound`, never by the numeric key span.
+#[allow(dead_code)] // First non-test consumers are #4947 and #4948.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::lower) struct ObservedGroupFoldState {
+    /// Resolved semantic key type.
+    pub key_ty: MirType,
+    /// Validated fixed integer key width fitting in `i128`.
+    pub key_width: NumericWidth,
+    /// Accumulator element type stored per observed key.
+    pub accumulator_ty: MirType,
+    /// Hard upper bound on distinct observed keys (the input bound).
+    pub input_bound: usize,
+    /// Function-local count of distinct observed keys currently occupying `slots[0..count]`.
+    pub count: MirLocalId,
+    /// Compact slots allocated strictly to `input_bound`.
+    pub slots: Vec<ObservedGroupSlot>,
+}
 
 impl FunctionBuilder<'_> {
     /// Validate a compact or masked field view conversion before falling through to
@@ -669,4 +706,263 @@ impl FunctionBuilder<'_> {
             span,
         ))
     }
+
+    /// Initialize observation-local bounded slots for an inferred observed-key grouped
+    /// reduction (`#5052`, `#4944`, `#4961`).
+    ///
+    /// Validates `key_ty` with [`classify_observed_group_key_type`] before emitting any IR,
+    /// refusing unsupported key types with [`MirError::unsupported`]. Allocates exactly
+    /// `input_bound` slots (never sized by numeric key span) with independent `seen`
+    /// flags initialized to `false` and `count` initialized to `0`.
+    #[allow(dead_code)] // First non-test consumers are #4947 and #4948.
+    pub(in crate::lower) fn initialize_observed_group_state(
+        &mut self,
+        key_ty: TypeId,
+        accumulator_ty: TypeId,
+        input_bound: usize,
+        initial: &MirConstant,
+        span: Span,
+    ) -> Option<ObservedGroupFoldState> {
+        let key_width = match classify_observed_group_key_type(self.types, key_ty) {
+            Ok(width) => width,
+            Err(ObservedGroupKeyError::NullableKey) => {
+                self.errors
+                    .push(MirError::unsupported(span, "observed-group reduction key cannot be nullable"));
+                return None;
+            }
+            Err(ObservedGroupKeyError::UnionKey) => {
+                self.errors.push(MirError::unsupported(
+                    span,
+                    "observed-group reduction key cannot be a union type",
+                ));
+                return None;
+            }
+            Err(ObservedGroupKeyError::UnboundedInteger) => {
+                self.errors.push(MirError::unsupported(
+                    span,
+                    "observed-group reduction key must be a bounded integer",
+                ));
+                return None;
+            }
+            Err(ObservedGroupKeyError::WidthExceedsI128(_)) => {
+                self.errors
+                    .push(MirError::unsupported(span, "observed-group reduction key width exceeds i128"));
+                return None;
+            }
+            Err(ObservedGroupKeyError::NotSupportedInteger | ObservedGroupKeyError::AliasCycle) => {
+                self.errors.push(MirError::unsupported(
+                    span,
+                    "observed-group reduction key must be a bounded non-null integer",
+                ));
+                return None;
+            }
+        };
+        if i64::try_from(input_bound).is_err() {
+            self.errors.push(MirError::unsupported(
+                span,
+                "observed-group reduction input bound overflows host index range",
+            ));
+            return None;
+        }
+        let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let key_mir_ty = MirType::semantic(key_ty);
+        let acc_mir_ty = MirType::semantic(accumulator_ty);
+        let count = self.next_local_id();
+        self.storage
+            .locals
+            .push(MirLocalDecl { id: count, name: None, ty: int_ty, mutable: true, span });
+        self.assign(MirPlace::local(count), MirOperand::Constant(MirConstant::Int(0)), int_ty, span);
+        let mut slots = Vec::with_capacity(input_bound);
+        for _ in 0..input_bound {
+            let key = self.push_temp(key_mir_ty, span);
+            self.assign(MirPlace::temp(key), MirOperand::Constant(MirConstant::Int(0)), key_mir_ty, span);
+            let accumulator = self.push_temp(acc_mir_ty, span);
+            self.assign(
+                MirPlace::temp(accumulator),
+                MirOperand::Constant(initial.clone()),
+                acc_mir_ty,
+                span,
+            );
+            let seen = self.push_temp(bool_ty, span);
+            self.assign(
+                MirPlace::temp(seen),
+                MirOperand::Constant(MirConstant::Bool(false)),
+                bool_ty,
+                span,
+            );
+            slots.push(ObservedGroupSlot { key, accumulator, seen });
+        }
+        Some(ObservedGroupFoldState {
+            key_ty: key_mir_ty,
+            key_width,
+            accumulator_ty: acc_mir_ty,
+            input_bound,
+            count,
+            slots,
+        })
+    }
+
+    /// Emit an observation-local additive update into `state` keyed by exact semantic
+    /// `key`.
+    ///
+    /// Reuses an existing slot when `seen && slot.key == key`; otherwise claims the next
+    /// compact slot at `state.count`, records `key`, stores `delta`, marks `seen = true`
+    /// independently of whether `delta` is zero, and increments `state.count`. Traps if
+    /// inserting a new distinct key would exceed `state.input_bound`.
+    #[allow(dead_code)] // First non-test consumers are #4947 and #4948.
+    pub(in crate::lower) fn observed_group_observe_sum(
+        &mut self,
+        state: &ObservedGroupFoldState,
+        key: MirOperand,
+        delta: MirOperand,
+        span: Span,
+    ) {
+        if state.slots.is_empty() {
+            self.emit_observed_group_panic(self.context.diagnostics.bounded_push_past_capacity, span);
+            self.terminate_current(MirTerminatorKind::Unreachable, span);
+            return;
+        }
+        let int_ty = MirType::semantic(self.types.primitive(Primitive::Int));
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let join = self.fresh_block(span);
+
+        for slot in &state.slots {
+            let hit = self.fresh_block(span);
+            let miss = self.fresh_block(span);
+            let key_eq = self.binary_temp(MirBinOp::Eq, MirOperand::Temp(slot.key), key.clone(), bool_ty, span);
+            let matches = self.binary_temp(MirBinOp::And, MirOperand::Temp(slot.seen), key_eq, bool_ty, span);
+            self.terminate_current(
+                MirTerminatorKind::Branch { condition: matches, then_block: hit, else_block: miss },
+                span,
+            );
+            self.switch_to(hit);
+            let updated = self.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Temp(slot.accumulator),
+                delta.clone(),
+                state.accumulator_ty,
+                span,
+            );
+            self.assign(MirPlace::temp(slot.accumulator), updated, state.accumulator_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+            self.switch_to(miss);
+        }
+
+        let trap = self.fresh_block(span);
+        let mut cases = Vec::with_capacity(state.slots.len());
+        let mut claim_blocks = Vec::with_capacity(state.slots.len());
+        for index in 0..state.slots.len() {
+            let Ok(case_idx) = i64::try_from(index) else {
+                self.errors
+                    .push(MirError::unsupported(span, "observed-group reduction slot index overflows i64"));
+                return;
+            };
+            let claim = self.fresh_block(span);
+            cases.push(MirSwitchCase { value: MirConstant::Int(case_idx), target: claim });
+            claim_blocks.push(claim);
+        }
+        self.terminate_current(
+            MirTerminatorKind::Switch { value: MirOperand::Place(MirPlace::local(state.count)), cases, default: trap },
+            span,
+        );
+        for (slot, claim) in state.slots.iter().zip(claim_blocks) {
+            self.switch_to(claim);
+            self.assign(MirPlace::temp(slot.key), key.clone(), state.key_ty, span);
+            self.assign(MirPlace::temp(slot.accumulator), delta.clone(), state.accumulator_ty, span);
+            self.assign(
+                MirPlace::temp(slot.seen),
+                MirOperand::Constant(MirConstant::Bool(true)),
+                bool_ty,
+                span,
+            );
+            let next_count = self.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(state.count)),
+                MirOperand::Constant(MirConstant::Int(1)),
+                int_ty,
+                span,
+            );
+            self.assign(MirPlace::local(state.count), next_count, int_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+        }
+        self.switch_to(trap);
+        self.emit_observed_group_panic(self.context.diagnostics.bounded_push_past_capacity, span);
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
+        self.switch_to(join);
+    }
+
+    /// Emit a checked read from compact slot `slot` in `state`.
+    ///
+    /// Traps when `slot` is out of bounds or when the slot's independent `seen` flag is
+    /// `false`, ensuring absent groups are never conflated with an observed zero total.
+    #[allow(dead_code)] // First non-test consumers are #4947 and #4948.
+    pub(in crate::lower) fn observed_group_checked_read_slot(
+        &mut self,
+        state: &ObservedGroupFoldState,
+        slot: MirOperand,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let out = self.push_temp(state.accumulator_ty, span);
+        let trap = self.fresh_block(span);
+        let join = self.fresh_block(span);
+        let mut cases = Vec::with_capacity(state.slots.len());
+        let mut read_blocks = Vec::with_capacity(state.slots.len());
+        for index in 0..state.slots.len() {
+            let Ok(case_idx) = i64::try_from(index) else {
+                self.errors
+                    .push(MirError::unsupported(span, "observed-group reduction slot index overflows i64"));
+                return None;
+            };
+            let read_block = self.fresh_block(span);
+            cases.push(MirSwitchCase { value: MirConstant::Int(case_idx), target: read_block });
+            read_blocks.push(read_block);
+        }
+        self.terminate_current(MirTerminatorKind::Switch { value: slot, cases, default: trap }, span);
+        for (entry, read_block) in state.slots.iter().zip(read_blocks) {
+            let present = self.fresh_block(span);
+            self.switch_to(read_block);
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(entry.seen),
+                    then_block: present,
+                    else_block: trap,
+                },
+                span,
+            );
+            self.switch_to(present);
+            self.assign(
+                MirPlace::temp(out),
+                MirOperand::Temp(entry.accumulator),
+                state.accumulator_ty,
+                span,
+            );
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+        }
+        self.switch_to(trap);
+        self.emit_observed_group_panic(self.context.diagnostics.point_membership_failed, span);
+        self.terminate_current(MirTerminatorKind::Unreachable, span);
+        self.switch_to(join);
+        Some(MirOperand::Temp(out))
+    }
+
+    #[allow(dead_code)] // First non-test consumers are #4947 and #4948.
+    fn emit_observed_group_panic(&mut self, message: radix_lexer::Symbol, span: Span) {
+        let never = MirType::semantic(self.types.primitive(Primitive::Never));
+        self.append_stmt(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Panic,
+                    args: vec![MirOperand::Constant(MirConstant::String(message))],
+                    return_ty: never,
+                },
+            },
+            span,
+        });
+    }
 }
+
+#[cfg(test)]
+#[path = "observed_group_test.rs"]
+mod observed_group_test;

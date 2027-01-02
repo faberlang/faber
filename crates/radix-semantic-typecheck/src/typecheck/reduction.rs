@@ -1685,6 +1685,73 @@ fn grouped_result_cell(
     checker.types.option(result)
 }
 
+/// Logical carrier selected for a grouped reduction result (`#4944`, `#5052`).
+///
+/// Keeps explicit legacy fixed-bucket tensor semantics strictly separate from the
+/// inferred bounded observed-key field carrier used by `#4947` and `#4948`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupedResultCarrier {
+    /// Existing explicit fixed-bucket tensor result (`at [i] per [bucket[i]]`).
+    FixedBucketTensor {
+        /// Bucket cell type returned by [`grouped_result_cell`].
+        cell_ty: TypeId,
+        /// Expected bucket tensor shape.
+        shape: IndexId,
+    },
+    /// Bounded observed-key field over the image `g(S)` of admitted non-null integer keys.
+    ///
+    /// Presence is tracked independently of `value_ty` content, so an observed group
+    /// totaling zero remains distinct from an absent group.
+    ObservedKeyField {
+        /// Resolved semantic key type (for example `i32`, `i64`, `u64`).
+        key_ty: TypeId,
+        /// Validated fixed integer width fitting in `i128`.
+        key_width: radix_types::NumericWidth,
+        /// Cell payload type stored per observed key.
+        value_ty: TypeId,
+        /// Always `true`: validity is tracked separately from accumulator value.
+        presence_tracked: bool,
+    },
+}
+
+/// Validate a grouping key type for the bounded observed-key field carrier (`#5052`).
+///
+/// Resolves inference variables in `checker` before delegating to
+/// [`radix_types::classify_observed_group_key_type`].
+///
+/// # Errors
+/// Returns [`radix_types::ObservedGroupKeyError`] for nullable, union, unbounded,
+/// oversized, or non-integer key types.
+pub fn classify_observed_group_key(
+    checker: &TypeChecker<'_>,
+    key_ty: TypeId,
+) -> Result<radix_types::NumericWidth, radix_types::ObservedGroupKeyError> {
+    let resolved = checker.resolve_inferred_type(key_ty);
+    radix_types::classify_observed_group_key_type(checker.types, resolved)
+}
+
+/// Build the semantic result carrier descriptor for an inferred observed-key grouped
+/// reduction (`#4944`, `#5052`) without altering legacy [`grouped_result_cell`].
+///
+/// # Errors
+/// Returns [`radix_types::ObservedGroupKeyError`] if `key_ty` is outside the supported
+/// bounded non-null integer subset.
+pub fn observed_grouped_result_cell(
+    checker: &TypeChecker<'_>,
+    value_ty: TypeId,
+    key_ty: TypeId,
+) -> Result<GroupedResultCarrier, radix_types::ObservedGroupKeyError> {
+    let resolved_key = checker.resolve_inferred_type(key_ty);
+    let key_width = radix_types::classify_observed_group_key_type(checker.types, resolved_key)?;
+    let resolved_value = checker.resolve_inferred_type(value_ty);
+    Ok(GroupedResultCarrier::ObservedKeyField {
+        key_ty: resolved_key,
+        key_width,
+        value_ty: resolved_value,
+        presence_tracked: true,
+    })
+}
+
 /// Check an authored reduction prelude in the caller's current scope.
 ///
 /// The prelude is synthesized conversion metadata that source lowering never

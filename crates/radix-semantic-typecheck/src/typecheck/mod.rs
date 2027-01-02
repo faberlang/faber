@@ -1622,3 +1622,7 @@ mod register_shape_finalize_test;
 #[cfg(test)]
 #[path = "projection_lookup_test.rs"]
 mod projection_lookup_test;
+
+#[cfg(test)]
+#[path = "observed_group_test.rs"]
+mod observed_group_test;
