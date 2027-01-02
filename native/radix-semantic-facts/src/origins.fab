@@ -1538,7 +1538,163 @@ fn record_region_provenance(hir.HirModule m, hir.HirFunction func, ids.DefId ∪
     return variant Definition { def_id ← r.source }
 }
 
-fn reduce_return_expr(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, ids.DefId ∪ none receiver, bool bounded_ref_ret, RegionFacts ∪ none facts, hir.HirExprId ret_expr, mut list<RegionRelationship> reqs, mut list<LastUseFact> last_uses) → ReturnedBorrowProvenance ⇥ ProvenanceError {
+fn def_id_lists_equal(list<ids.DefId> a, list<ids.DefId> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        let signed idx ↤ i ⊥ 0
+
+        if a[idx].raw ≢ b[idx].raw or a[idx].unit.value ≢ b[idx].unit.value then return false
+    }
+
+    return true
+}
+
+fn is_no_borrow(ReturnedBorrowProvenance value) → bool {
+    match value {
+        case NoBorrow then return true
+        default then return false
+    }
+}
+
+fn def_id_equal_raw(ids.DefId a, ids.DefId b) → bool {
+    return a.raw ≡ b.raw and a.unit.value ≡ b.unit.value
+}
+
+fn provenance_param_eq(ids.DefId pa, ReturnedBorrowProvenance b) → bool {
+    match b {
+        case Parameter let pb then return def_id_equal_raw(pa, pb)
+        default then return false
+    }
+}
+
+fn provenance_params_eq(list<ids.DefId> psa, ReturnedBorrowProvenance b) → bool {
+    match b {
+        case Parameters let psb then return def_id_lists_equal(psa, psb)
+        default then return false
+    }
+}
+
+fn provenance_recv_eq(ids.DefId ra, ReturnedBorrowProvenance b) → bool {
+    match b {
+        case Receiver let rb then return def_id_equal_raw(ra, rb)
+        default then return false
+    }
+}
+
+fn provenance_recv_params_eq(ids.DefId ra, list<ids.DefId> psa, ReturnedBorrowProvenance b) → bool {
+    match b {
+        case ReceiverAndParameters let rb, psb then return def_id_equal_raw(ra, rb) and def_id_lists_equal(psa, psb)
+        default then return false
+    }
+}
+
+fn provenance_def_eq(ids.DefId da, ReturnedBorrowProvenance b) → bool {
+    match b {
+        case Definition let db then return def_id_equal_raw(da, db)
+        default then return false
+    }
+}
+
+fn provenance_equal(ReturnedBorrowProvenance a, ReturnedBorrowProvenance b) → bool {
+    match a {
+        case NoBorrow then return is_no_borrow(b)
+        case Parameter let pa then return provenance_param_eq(pa, b)
+        case Parameters let psa then return provenance_params_eq(psa, b)
+        case Receiver let ra then return provenance_recv_eq(ra, b)
+        case ReceiverAndParameters let ra, psa then return provenance_recv_params_eq(ra, psa, b)
+        case Definition let da then return provenance_def_eq(da, b)
+    }
+}
+
+fn sort_dedup_def_ids(list<ids.DefId> items) → list<ids.DefId> {
+    let list<ids.DefId> sorted ← sort via asc from items let id ∴ id.raw
+    mut list<ids.DefId> out ← empty
+
+    for from sorted let id {
+        let unsigned len ← out.length()
+
+        if len ≡ 0 {
+            out.append(id)
+            continue
+        }
+
+        let signed last_idx ↤ (len - 1) ⊥ 0
+        let ids.DefId prev ← out[last_idx]
+
+        if prev.raw ≢ id.raw or prev.unit.value ≢ id.unit.value {
+            out.append(id)
+        }
+    }
+
+    return out
+}
+
+fn extract_merge_params(ReturnedBorrowProvenance current, ids.DefId fn_def) → list<ids.DefId> ⇥ ProvenanceError {
+    match current {
+        case Parameter let id then return [id]
+        case Parameters let ids_list then return ids_list
+        case Receiver let ? then return empty
+        case ReceiverAndParameters let ?, params then return params
+        default then throw variant Incoherent { function ← fn_def }
+    }
+}
+
+fn extract_merge_receiver(ReturnedBorrowProvenance current) → ids.DefId ∪ none {
+    match current {
+        case Receiver let id then return id
+        case ReceiverAndParameters let id, ? then return id
+        default then return null
+    }
+}
+
+fn build_merged_provenance(ids.DefId ∪ none recv, list<ids.DefId> params) → ReturnedBorrowProvenance {
+    let list<ids.DefId> deduped ← sort_dedup_def_ids(params)
+    let unsigned count ← deduped.length()
+
+    if recv ⊭ none {
+        if count ≡ 0 then return variant Receiver { receiver ← recv }
+
+        return variant ReceiverAndParameters { receiver ← recv, params ← deduped }
+    }
+
+    if count ≡ 1 then return variant Parameter { param ← deduped[0] }
+
+    return variant Parameters { params ← deduped }
+}
+
+@ public
+fn merge_returned_borrow(ReturnedBorrowProvenance current, ReturnedBorrowProvenance next, bool allow_multiple_origins, ids.DefId fn_def) → ReturnedBorrowProvenance ⇥ ProvenanceError {
+    if is_no_borrow(current) then return next
+
+    if provenance_equal(current, next) then return current
+
+    if ¬ allow_multiple_origins then throw variant Incoherent { function ← fn_def }
+
+    mut list<ids.DefId> merged_params ← empty
+
+    for from extract_merge_params(current, fn_def) let id {
+        merged_params.append(id)
+    }
+
+    mut ids.DefId ∪ none merged_recv ← extract_merge_receiver(current)
+
+    match next {
+        case Parameter let id then merged_params.append(id)
+        case Receiver let id {
+            if merged_recv ⊭ none and (merged_recv.raw ≢ id.raw or merged_recv.unit.value ≢ id.unit.value) {
+                throw variant Incoherent { function ← fn_def }
+            }
+
+            merged_recv ← id
+        }
+        default then throw variant Incoherent { function ← fn_def }
+    }
+
+    return build_merged_provenance(merged_recv, merged_params)
+}
+
+fn reduce_return_expr(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, ids.DefId ∪ none receiver, bool bounded_ref_ret, bool allow_multiple_origins, RegionFacts ∪ none facts, hir.HirExprId ret_expr, ReturnedBorrowProvenance current, mut list<RegionRelationship> reqs, mut list<LastUseFact> last_uses) → ReturnedBorrowProvenance ⇥ ProvenanceError {
     let ids.DefId ∪ none root ← place_root_def_id(m, ret_expr)
 
     if root ⊨ none then throw variant Incoherent { function ← fn_def }
@@ -1549,13 +1705,14 @@ fn reduce_return_expr(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, i
         let list<BorrowRegion> b_regions ← region_facts_for_borrower(facts, root)
 
         if b_regions.length() ≻ 0 {
-            mut ReturnedBorrowProvenance last ← variant NoBorrow
+            mut ReturnedBorrowProvenance acc ← current
 
             for from b_regions let r {
-                last ← record_region_provenance(m, func, receiver, bounded_ref_ret, r, mut reqs, mut last_uses)
+                let ReturnedBorrowProvenance next_prov ← record_region_provenance(m, func, receiver, bounded_ref_ret, r, mut reqs, mut last_uses)
+                acc ← merge_returned_borrow(acc, next_prov, allow_multiple_origins, fn_def)
             }
 
-            return last
+            return acc
         }
     }
 
@@ -1563,10 +1720,11 @@ fn reduce_return_expr(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, i
 
     if fallback ⊨ none then throw variant Incoherent { function ← fn_def }
 
-    return fallback
+    return merge_returned_borrow(current, fallback, allow_multiple_origins, fn_def)
 }
 
-fn reduce_one_function(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, ids.DefId ∪ none receiver, RegionFacts ∪ none facts) → FunctionProvenanceSummary ⇥ ProvenanceError {
+@ public
+fn reduce_function_provenance(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, ids.DefId ∪ none receiver, RegionFacts ∪ none facts, bool allow_multiple_origins, bool include_tail) → FunctionProvenanceSummary ⇥ ProvenanceError {
     mut ReturnedBorrowProvenance returned ← variant NoBorrow
     mut list<RegionRelationship> reqs ← empty
     mut list<LastUseFact> last_uses ← empty
@@ -1576,29 +1734,39 @@ fn reduce_one_function(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, 
         return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← returned, required_regions ← reqs, last_uses ← last_uses }
     }
 
+    mut list<hir.HirExprId> rets ← empty
+    collect_block_return_exprs(m, body_id, include_tail, mut rets)
+
+    if facts ⊨ none and rets.length() ≻ 0 then throw variant Unavailable { function ← fn_def }
+
+    for from rets let ret_expr {
+        returned ← reduce_return_expr(m, fn_def, func, receiver, include_tail, allow_multiple_origins, facts, ret_expr, returned, mut reqs, mut last_uses)
+    }
+
+    return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← returned, required_regions ← reqs, last_uses ← last_uses }
+}
+
+fn reduce_one_function(hir.HirModule m, ids.DefId fn_def, hir.HirFunction func, ids.DefId ∪ none receiver, RegionFacts ∪ none facts) → FunctionProvenanceSummary ⇥ ProvenanceError {
+    let hir.HirBlockId ∪ none body_id ← func.body
+
+    if body_id ⊨ none {
+        return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
+    }
+
     let hir.HirTypeAnnotation ∪ none ann ← when func.ret_ty ⊭ none then hir.module_type_ann(m, func.ret_ty) ⊥ null else null
 
     if ann ⊨ none {
-        return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← returned, required_regions ← reqs, last_uses ← last_uses }
+        return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
     }
 
     let bool returns_borrow ← is_ref_view(m.types, ann.ty) or is_mut_view(m.types, ann.ty)
 
     if ¬ returns_borrow {
-        return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← returned, required_regions ← reqs, last_uses ← last_uses }
+        return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
     }
 
     let bool bounded_ref_ret ← is_ref_view(m.types, ann.ty) and tracked_ref_view(m.types, ann.ty)
-    mut list<hir.HirExprId> rets ← empty
-    collect_block_return_exprs(m, body_id, bounded_ref_ret, mut rets)
-
-    if facts ⊨ none and rets.length() ≻ 0 then throw variant Unavailable { function ← fn_def }
-
-    for from rets let ret_expr {
-        returned ← reduce_return_expr(m, fn_def, func, receiver, bounded_ref_ret, facts, ret_expr, mut reqs, mut last_uses)
-    }
-
-    return FunctionProvenanceSummary { function ← fn_def, returned_borrow ← returned, required_regions ← reqs, last_uses ← last_uses }
+    return reduce_function_provenance(m, fn_def, func, receiver, facts, bounded_ref_ret, bounded_ref_ret)
 }
 
 fn reduce_struct_methods(hir.HirModule m, ids.DefId struct_def, list<hir.HirMethod> methods, RegionFacts ∪ none facts, mut list<FunctionProvenanceSummary> out) → void ⇥ ProvenanceError {
@@ -1817,11 +1985,68 @@ fn restore_artifact_expr_facts(hir.HirModule m, mut table.TypeTable types) → A
     return restore_artifact_expr_facts_in_context(m, mut types, empty, empty)
 }
 
-@ public
-fn validate_artifact_expr_facts(ArtifactExprFacts actual, ArtifactExprFacts expected) → void ⇥ ArtifactExprFactError {
-    for ref expected.absence_predicates let key {
-        let table.AbsenceAwarePredicate ∪ none want ← expected.absence_predicates.get(key)
-        let table.AbsenceAwarePredicate ∪ none got ← actual.absence_predicates.get(key)
+fn opt_type_id_equal(ids.TypeId ∪ none a, ids.TypeId ∪ none b) → bool {
+    if a ⊨ none then return b ⊨ none
+
+    if b ⊨ none then return false
+
+    return ids.type_id_equal(a, b)
+}
+
+fn scaled_fact_equal(ScaledFact a, ScaledFact b) → bool {
+    return ids.type_id_equal(a.peer, b.peer) and ids.type_id_equal(a.weights, b.weights) and ids.type_id_equal(a.scales, b.scales) and opt_type_id_equal(a.biases, b.biases)
+}
+
+fn permutation_equal(list<u8> a, list<u8> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for exclusive a.length() let i {
+        let signed idx ↤ i ⊥ 0
+
+        if a[idx] ≢ b[idx] then return false
+    }
+
+    return true
+}
+
+fn validate_scaled_facts(map<u32, ScaledFact> actual, map<u32, ScaledFact> expected) → void ⇥ ArtifactExprFactError {
+    for ref expected let key {
+        let ScaledFact ∪ none want ← expected.get(key)
+        let ScaledFact ∪ none got ← actual.get(key)
+
+        if got ⊨ none then throw ArtifactExprFactError { issue ← "missing_scaled_contraction", anchor ← key }
+
+        if want ⊭ none and ¬ scaled_fact_equal(got, want) {
+            throw ArtifactExprFactError { issue ← "mismatched_scaled_contraction", anchor ← key }
+        }
+    }
+
+    for ref actual let key {
+        if expected.get(key) ⊨ none then throw ArtifactExprFactError { issue ← "stale_scaled_contraction", anchor ← key }
+    }
+}
+
+fn validate_permutation_facts(map<u32, list<u8>> actual, map<u32, list<u8>> expected) → void ⇥ ArtifactExprFactError {
+    for ref expected let key {
+        let list<u8> ∪ none want ← expected.get(key)
+        let list<u8> ∪ none got ← actual.get(key)
+
+        if got ⊨ none then throw ArtifactExprFactError { issue ← "missing_tensor_permutation", anchor ← key }
+
+        if want ⊭ none and ¬ permutation_equal(got, want) {
+            throw ArtifactExprFactError { issue ← "mismatched_tensor_permutation", anchor ← key }
+        }
+    }
+
+    for ref actual let key {
+        if expected.get(key) ⊨ none then throw ArtifactExprFactError { issue ← "stale_tensor_permutation", anchor ← key }
+    }
+}
+
+fn validate_absence_facts(map<u32, table.AbsenceAwarePredicate> actual, map<u32, table.AbsenceAwarePredicate> expected) → void ⇥ ArtifactExprFactError {
+    for ref expected let key {
+        let table.AbsenceAwarePredicate ∪ none want ← expected.get(key)
+        let table.AbsenceAwarePredicate ∪ none got ← actual.get(key)
 
         if got ⊨ none then throw ArtifactExprFactError { issue ← "missing_absence_aware_predicate", anchor ← key }
 
@@ -1830,19 +2055,16 @@ fn validate_artifact_expr_facts(ArtifactExprFacts actual, ArtifactExprFacts expe
         }
     }
 
-    for ref actual.absence_predicates let key {
-        if expected.absence_predicates.get(key) ⊨ none then throw ArtifactExprFactError { issue ← "stale_absence_aware_predicate", anchor ← key }
+    for ref actual let key {
+        if expected.get(key) ⊨ none then throw ArtifactExprFactError { issue ← "stale_absence_aware_predicate", anchor ← key }
     }
+}
 
-    for ref expected.tensor_permutations let key {
-        let list<u8> ∪ none got ← actual.tensor_permutations.get(key)
-
-        if got ⊨ none then throw ArtifactExprFactError { issue ← "missing_tensor_permutation", anchor ← key }
-    }
-
-    for ref actual.tensor_permutations let key {
-        if expected.tensor_permutations.get(key) ⊨ none then throw ArtifactExprFactError { issue ← "stale_tensor_permutation", anchor ← key }
-    }
+@ public
+fn validate_artifact_expr_facts(ArtifactExprFacts actual, ArtifactExprFacts expected) → void ⇥ ArtifactExprFactError {
+    validate_scaled_facts(actual.scaled_contractions, expected.scaled_contractions)
+    validate_permutation_facts(actual.tensor_permutations, expected.tensor_permutations)
+    validate_absence_facts(actual.absence_predicates, expected.absence_predicates)
 }
 
 +++ faber test
@@ -2089,5 +2311,154 @@ describe "Artifact expression facts and typed absence (#5253)" {
             caught_missing ← err.issue ≡ "missing_absence_aware_predicate"
         }
         assert caught_missing
+    }
+
+    test "validate_artifact_expr_facts rejects mismatched permutation values and scaled contractions" {
+        let ids.UnitId u ← ids.unit_id_new(6)
+        let ids.TypeId t0 ← ids.type_id_new(u, 1)
+        let ids.TypeId t1 ← ids.type_id_new(u, 2)
+        let ids.TypeId t2 ← ids.type_id_new(u, 3)
+
+        mut ArtifactExprFacts want ← artifact_facts_empty()
+        want.tensor_permutations[7 ∷ u32] ← [0 ∷ u8, 2 ∷ u8, 1 ∷ u8]
+        want.scaled_contractions[9 ∷ u32] ← ScaledFact { peer ← t0, weights ← t1, scales ← t2, biases ← null }
+
+        # Exact match succeeds.
+        let void ? ← validate_artifact_expr_facts(want, want) ⊥ pass
+
+        # Mutated permutation value -> mismatched_tensor_permutation.
+        mut ArtifactExprFacts bad_perm ← artifact_facts_empty()
+        bad_perm.tensor_permutations[7 ∷ u32] ← [0 ∷ u8, 1 ∷ u8, 2 ∷ u8]
+        bad_perm.scaled_contractions[9 ∷ u32] ← ScaledFact { peer ← t0, weights ← t1, scales ← t2, biases ← null }
+        mut bool caught_perm_mismatch ← false
+        do {
+            validate_artifact_expr_facts(bad_perm, want)
+        }
+        catch err {
+            caught_perm_mismatch ← err.issue ≡ "mismatched_tensor_permutation" and err.anchor ≡ 7
+        }
+        assert caught_perm_mismatch
+
+        # Mutated scaled contraction biases -> mismatched_scaled_contraction.
+        mut ArtifactExprFacts bad_scaled ← artifact_facts_empty()
+        bad_scaled.tensor_permutations[7 ∷ u32] ← [0 ∷ u8, 2 ∷ u8, 1 ∷ u8]
+        bad_scaled.scaled_contractions[9 ∷ u32] ← ScaledFact { peer ← t0, weights ← t1, scales ← t2, biases ← t0 }
+        mut bool caught_scaled_mismatch ← false
+        do {
+            validate_artifact_expr_facts(bad_scaled, want)
+        }
+        catch err {
+            caught_scaled_mismatch ← err.issue ≡ "mismatched_scaled_contraction" and err.anchor ≡ 9
+        }
+        assert caught_scaled_mismatch
+
+        # Missing scaled contraction -> missing_scaled_contraction.
+        mut ArtifactExprFacts missing_scaled ← artifact_facts_empty()
+        missing_scaled.tensor_permutations[7 ∷ u32] ← [0 ∷ u8, 2 ∷ u8, 1 ∷ u8]
+        mut bool caught_scaled_missing ← false
+        do {
+            validate_artifact_expr_facts(missing_scaled, want)
+        }
+        catch err {
+            caught_scaled_missing ← err.issue ≡ "missing_scaled_contraction" and err.anchor ≡ 9
+        }
+        assert caught_scaled_missing
+
+        # Stale scaled contraction -> stale_scaled_contraction.
+        mut ArtifactExprFacts stale_scaled ← artifact_facts_empty()
+        stale_scaled.tensor_permutations[7 ∷ u32] ← [0 ∷ u8, 2 ∷ u8, 1 ∷ u8]
+        stale_scaled.scaled_contractions[9 ∷ u32] ← ScaledFact { peer ← t0, weights ← t1, scales ← t2, biases ← null }
+        stale_scaled.scaled_contractions[11 ∷ u32] ← ScaledFact { peer ← t0, weights ← t1, scales ← t2, biases ← null }
+        mut bool caught_scaled_stale ← false
+        do {
+            validate_artifact_expr_facts(stale_scaled, want)
+        }
+        catch err {
+            caught_scaled_stale ← err.issue ≡ "stale_scaled_contraction" and err.anchor ≡ 11
+        }
+        assert caught_scaled_stale
+    }
+}
+
+describe "Provenance merging across multiple returns (#5328)" {
+    test "merges two ref-param returns into sorted Parameters and merges ReceiverAndParameters" {
+        let ids.UnitId u ← ids.unit_id_new(7)
+        mut hir.HirModule m ← hir.module_new(u)
+        let span_mod.Span s0 ← span_mod.span_default()
+        let ids.TypeId f32_ty ← table.table_intern(mut m.types, variant SizedNumeric { prim ← table.Float, width ← variant F32 })
+        let ids.IndexId shape ← table.table_intern_index(mut m.types, variant Unspecified)
+        let ids.TypeId tensor_ty ← table.table_intern(mut m.types, variant Tensor { elem ← f32_ty.index, shape_idx ← shape.index })
+        let hir.HirTypeAnnId t_ann ← hir.module_add_type_ann(mut m, tensor_ty, s0) ⊥ hir.HirTypeAnnId { unit ← u, index ← 0 }
+
+        let ids.DefId p1_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId p2_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId recv_def ← hir.module_alloc_user_def(mut m)
+        let ids.DefId other_recv ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId p1_name ← hir.module_intern(m, "a")
+        let symbol.SymbolId p2_name ← hir.module_intern(m, "b")
+        let hir.HirParam p1 ← hir.HirParam { def_id ← p1_def, name ← p1_name, ty ← t_ann, mode ← hir.HirParamMode.Ref, optional ← false, default_expr ← null, span ← s0 }
+        let hir.HirParam p2 ← hir.HirParam { def_id ← p2_def, name ← p2_name, ty ← t_ann, mode ← hir.HirParamMode.Ref, optional ← false, default_expr ← null, span ← s0 }
+
+        let hir.HirExprId p2_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← p2_def }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 0 }
+        let hir.HirExprId p1_expr ← hir.module_add_expr(mut m, variant hir.HirExpressionKind.Path { def_id ← p1_def }, tensor_ty, s0) ⊥ hir.HirExprId { unit ← u, index ← 1 }
+        let hir.HirStmtId ret_p2 ← hir.module_add_return_stmt(mut m, p2_expr, s0) ⊥ hir.HirStmtId { unit ← u, index ← 0 }
+        let hir.HirStmtId ret_p1 ← hir.module_add_return_stmt(mut m, p1_expr, s0) ⊥ hir.HirStmtId { unit ← u, index ← 1 }
+        let hir.HirBlockId body ← hir.module_add_block(mut m, [ret_p2, ret_p1], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 0 }
+        let ids.DefId fn_def ← hir.module_alloc_user_def(mut m)
+        let symbol.SymbolId fn_name ← hir.module_intern(m, "pick_param")
+        let hir.HirFunction func ← hir.HirFunction { name ← fn_name, params ← [p1, p2], ret_ty ← t_ann, err_ty ← null, body ← body, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← false }
+
+        let RegionFacts facts ← region_facts_empty(u)
+        let FunctionProvenanceSummary summary ← reduce_function_provenance(m, fn_def, func, null, facts, true, true) ⊥ FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
+        let ReturnedBorrowProvenance got ← summary.returned_borrow
+        match got {
+            case Parameters let params {
+                assert params.length() ≡ 2
+                assert params[0].raw ≡ p1_def.raw
+                assert params[1].raw ≡ p2_def.raw
+            }
+            default then assert false
+        }
+
+        # Direct merge_returned_borrow checks: ReceiverAndParameters + conflicting merge rejection.
+        let ReturnedBorrowProvenance r_a ← variant Receiver { receiver ← recv_def }
+        let ReturnedBorrowProvenance r_b ← variant Receiver { receiver ← other_recv }
+        let hir.HirBlockId b_p1 ← hir.module_add_block(mut m, [ret_p1], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 1 }
+        let hir.HirBlockId b_p2 ← hir.module_add_block(mut m, [ret_p2], null, s0, null) ⊥ hir.HirBlockId { unit ← u, index ← 2 }
+        let hir.HirFunction f_p1 ← hir.HirFunction { name ← fn_name, params ← [p1, p2], ret_ty ← t_ann, err_ty ← null, body ← b_p1, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← false }
+        let hir.HirFunction f_p2 ← hir.HirFunction { name ← fn_name, params ← [p1, p2], ret_ty ← t_ann, err_ty ← null, body ← b_p2, is_async ← false, is_generator ← false, is_pure ← false, is_readonly ← false, is_static ← false, is_arena ← false, is_kernel ← false }
+        let FunctionProvenanceSummary s_p1 ← reduce_function_provenance(m, fn_def, f_p1, null, facts, true, true) ⊥ FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
+        let FunctionProvenanceSummary s_p2 ← reduce_function_provenance(m, fn_def, f_p2, null, facts, true, true) ⊥ FunctionProvenanceSummary { function ← fn_def, returned_borrow ← variant NoBorrow, required_regions ← empty, last_uses ← empty }
+        let ReturnedBorrowProvenance p_a ← s_p1.returned_borrow
+        let ReturnedBorrowProvenance p_b ← s_p2.returned_borrow
+        let ReturnedBorrowProvenance rp ← merge_returned_borrow(r_a, p_a, true, fn_def) ⊥ variant NoBorrow
+        match rp {
+            case ReceiverAndParameters let receiver, params {
+                assert receiver.raw ≡ recv_def.raw
+                assert params.length() ≡ 1
+                assert params[0].raw ≡ p1_def.raw
+            }
+            default then assert false
+        }
+
+        mut bool rejected_conflict ← false
+
+        do {
+            let ReturnedBorrowProvenance ? ← merge_returned_borrow(r_a, r_b, true, fn_def)
+        }
+        catch err {
+            rejected_conflict ← true
+        }
+        assert rejected_conflict
+
+        mut bool rejected_disallow_multi ← false
+
+        do {
+            let ReturnedBorrowProvenance ? ← merge_returned_borrow(p_a, p_b, false, fn_def)
+        }
+        catch err {
+            rejected_disallow_multi ← true
+        }
+        assert rejected_disallow_multi
     }
 }
