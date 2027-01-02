@@ -1,0 +1,978 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Defines parser-wall built-in type-head identities, numeric-width and sugar
+classification predicates, parameterized width validators, and type-form
+witness helpers for the native Faber frontend (\texttt{radix\_syntax}).
+Mirrors \texttt{crates/radix-syntax/src/type\_heads.rs} and the syntax-level
+numeric-width helpers of \texttt{crates/radix-types/src/numeric\_width.rs}
+at freeze \texttt{eddf125c0}.
+
+\subsection*{Scope Boundary}
+AST node definitions (\texttt{TypeSyntaxNode}, \texttt{TypeSyntaxKind},
+\texttt{TypeFormLevel}, \texttt{ShapeExpr}, \texttt{GenericArg},
+\texttt{RangeArg}, \texttt{RangeBound}, and \texttt{FORM\_LONG}..
+\texttt{FORM\_PARAM\_INT}) live in \texttt{./ast}. No resolved semantic types
+or HIR representations appear here.
+
++++ faber
+# Compiler-owned built-in type-head identities, width/sugar predicates,
+# parameterized width validators, and type-form witness helpers for `radix_syntax`.
+# Mirrors `crates/radix-syntax/src/type_heads.rs` (freeze `eddf125c0`).
+import from "./ast"
+
+@ public
+const u64 MAX_STATIC_BIT_WIDTH = 65535
+
+@ public
+const u64 MAX_WORDS_COUNT = 2047
+
+@ public
+const u64 MAX_PAGES_COUNT = 65535
+
+# Compiler-owned built-in type-head identity carried across the parser/AST wall.
+@ public
+enum SyntaxBuiltinTypeHead {
+    # Exact rational scalar.
+    Rational,
+
+    # Primitives.
+    Ascii,
+    Text,
+    Integer,
+    Float,
+    Boolean,
+    Null,
+    Void,
+    Never,
+    Unknown,
+    Bytes,
+    Regex,
+    RegexMatch,
+    Json,
+    DynamicValue,
+    Instant,
+
+    # Collections.
+    List,
+    Map,
+    Ledger,
+    Set,
+    Promise,
+    Stream,
+    Queue,
+    Stack,
+    Heap,
+
+    # Tensor / shaped families.
+    Tensor,
+    Vector,
+    Matrix,
+    Sparse,
+    Atomic,
+    Interval,
+
+    # Integer overflow policies.
+    Trapping,
+    Wrapping,
+    Saturating,
+
+    # Other compiler-owned heads.
+    Words,
+    Pages,
+    Complex,
+    Tuple,
+    Record,
+    Series,
+    Error,
+    Trapped,
+    Template,
+    Signed,
+    Unsigned,
+    Bits,
+    Decimal,
+    Frame,
+    Status,
+    Channel,
+    SendView,
+    ReceiveView
+}
+
+# =========================================================================
+# Built-in type-head classification and metadata
+# =========================================================================
+fn head_from_primitive_name(string spelling) → SyntaxBuiltinTypeHead ∪ none {
+    switch spelling {
+        case "ascii" then return Ascii
+        case "textus" then return Text
+        case "string" then return Text
+        case "numerus" then return Integer
+        case "int" then return Integer
+        case "fractus" then return Float
+        case "float" then return Float
+        case "bivalens" then return Boolean
+        case "bool" then return Boolean
+        case "nihil" then return Null
+        case "none" then return Null
+        case "vacuum" then return Void
+        case "void" then return Void
+        case "numquam" then return Never
+        case "never" then return Never
+        case "ignotum" then return Unknown
+        case "objectum" then return Unknown
+        case "quidlibet" then return Unknown
+        case "unknown" then return Unknown
+        case "object" then return Unknown
+        case "regex" then return Regex
+        case "json" then return Json
+        case "valor" then return DynamicValue
+        case "value" then return DynamicValue
+        case "instans" then return Instant
+        case "instant" then return Instant
+        case "rationalis" then return Rational
+        case "rational" then return Rational
+        default then return null
+    }
+}
+
+fn head_from_collection_or_tensor_name(string spelling) → SyntaxBuiltinTypeHead ∪ none {
+    switch spelling {
+        case "lista" then return List
+        case "list" then return List
+        case "tabula" then return Map
+        case "map" then return Map
+        case "tabulae" then return Ledger
+        case "ledger" then return Ledger
+        case "copia" then return Set
+        case "set" then return Set
+        case "fiet" then return Promise
+        case "async" then return Promise
+        case "fiunt" then return Stream
+        case "generator" then return Stream
+        case "queue" then return Queue
+        case "stack" then return Stack
+        case "heap" then return Heap
+        case "tensor" then return Tensor
+        case "vector" then return Vector
+        case "matrix" then return Matrix
+        case "sparsa" then return Sparse
+        case "sparse" then return Sparse
+        case "atomic" then return Atomic
+        case "intervallum" then return Interval
+        case "range" then return Interval
+        default then return null
+    }
+}
+
+fn head_from_other_name(string spelling) → SyntaxBuiltinTypeHead ∪ none {
+    switch spelling {
+        case "exactus" then return Trapping
+        case "trapping" then return Trapping
+        case "modulus" then return Wrapping
+        case "wrapping" then return Wrapping
+        case "wrapping_ty" then return Wrapping
+        case "saturatus" then return Saturating
+        case "saturating" then return Saturating
+        case "verba" then return Words
+        case "words" then return Words
+        case "paginae" then return Pages
+        case "pages" then return Pages
+        case "complexus" then return Complex
+        case "complex" then return Complex
+        case "iuncta" then return Tuple
+        case "tuple" then return Tuple
+        case "ratio" then return Record
+        case "record" then return Record
+        case "series" then return Series
+        case "erratum" then return Error
+        case "error" then return Error
+        case "trapped" then return Trapped
+        case "forma" then return Template
+        case "signatus" then return Signed
+        case "signed" then return Signed
+        case "insignatus" then return Unsigned
+        case "unsigned" then return Unsigned
+        case "bits" then return Bits
+        case "decimalis" then return Decimal
+        case "decimal" then return Decimal
+        case "scrinium" then return Frame
+        case "frame" then return Frame
+        case "status" then return Status
+        case "sermo" then return Channel
+        case "channel" then return Channel
+        case "meus" then return SendView
+        case "send" then return SendView
+        case "tuus" then return ReceiveView
+        case "receive" then return ReceiveView
+        default then return null
+    }
+}
+
+# Resolve either a canonical Latin or English pack type-head spelling.
+@ public
+fn builtin_type_head_from_name(string spelling) → SyntaxBuiltinTypeHead ∪ none {
+    let SyntaxBuiltinTypeHead ∪ none prim ← head_from_primitive_name(spelling)
+
+    if prim ⊭ none then return prim
+
+    let SyntaxBuiltinTypeHead ∪ none coll ← head_from_collection_or_tensor_name(spelling)
+
+    if coll ⊭ none then return coll
+
+    return head_from_other_name(spelling)
+}
+
+# Resolve strictly a canonical Latin type-head spelling from `catalog.rs`.
+@ public
+fn builtin_type_head_from_canonical(string spelling) → SyntaxBuiltinTypeHead ∪ none {
+    switch spelling {
+        case "rationalis" then return Rational
+        case "ascii" then return Ascii
+        case "textus" then return Text
+        case "numerus" then return Integer
+        case "fractus" then return Float
+        case "bivalens" then return Boolean
+        case "nihil" then return Null
+        case "vacuum" then return Void
+        case "numquam" then return Never
+        case "ignotum" then return Unknown
+        case "objectum" then return Unknown
+        case "quidlibet" then return Unknown
+        case "regex" then return Regex
+        case "json" then return Json
+        case "valor" then return DynamicValue
+        case "instans" then return Instant
+        case "lista" then return List
+        case "tabula" then return Map
+        case "tabulae" then return Ledger
+        case "copia" then return Set
+        case "fiet" then return Promise
+        case "fiunt" then return Stream
+        case "queue" then return Queue
+        case "stack" then return Stack
+        case "heap" then return Heap
+        case "tensor" then return Tensor
+        case "vector" then return Vector
+        case "matrix" then return Matrix
+        case "sparsa" then return Sparse
+        case "atomic" then return Atomic
+        case "intervallum" then return Interval
+        case "exactus" then return Trapping
+        case "modulus" then return Wrapping
+        case "saturatus" then return Saturating
+        case "verba" then return Words
+        case "paginae" then return Pages
+        case "complexus" then return Complex
+        case "iuncta" then return Tuple
+        case "ratio" then return Record
+        case "series" then return Series
+        case "erratum" then return Error
+        case "trapped" then return Trapped
+        case "forma" then return Template
+        case "signatus" then return Signed
+        case "insignatus" then return Unsigned
+        case "bits" then return Bits
+        case "decimalis" then return Decimal
+        case "scrinium" then return Frame
+        case "status" then return Status
+        case "sermo" then return Channel
+        case "meus" then return SendView
+        case "tuus" then return ReceiveView
+        default then return null
+    }
+}
+
+# Canonical Latin type-head spelling matching `BuiltinTypeHead::canonical_name`.
+@ public
+fn builtin_type_head_canonical_name(SyntaxBuiltinTypeHead head) → string {
+    match head {
+        case Rational then return "rationalis"
+        case Ascii then return "ascii"
+        case Text then return "textus"
+        case Integer then return "numerus"
+        case Float then return "fractus"
+        case Boolean then return "bivalens"
+        case Null then return "nihil"
+        case Void then return "vacuum"
+        case Never then return "numquam"
+        case Unknown then return "ignotum"
+        case Bytes then return "lista<b8>"
+        case Regex then return "regex"
+        case RegexMatch then return "match"
+        case Json then return "json"
+        case DynamicValue then return "valor"
+        case Instant then return "instans"
+        case List then return "lista"
+        case Map then return "tabula"
+        case Ledger then return "tabulae"
+        case Set then return "copia"
+        case Promise then return "fiet"
+        case Stream then return "fiunt"
+        case Queue then return "queue"
+        case Stack then return "stack"
+        case Heap then return "heap"
+        case Tensor then return "tensor"
+        case Vector then return "vector"
+        case Matrix then return "matrix"
+        case Sparse then return "sparsa"
+        case Atomic then return "atomic"
+        case Interval then return "intervallum"
+        case Trapping then return "exactus"
+        case Wrapping then return "modulus"
+        case Saturating then return "saturatus"
+        case Words then return "verba"
+        case Pages then return "paginae"
+        case Complex then return "complexus"
+        case Tuple then return "iuncta"
+        case Record then return "ratio"
+        case Series then return "series"
+        case Error then return "erratum"
+        case Trapped then return "trapped"
+        case Template then return "forma"
+        case Signed then return "signatus"
+        case Unsigned then return "insignatus"
+        case Bits then return "bits"
+        case Decimal then return "decimalis"
+        case Frame then return "scrinium"
+        case Status then return "status"
+        case Channel then return "sermo"
+        case SendView then return "meus"
+        case ReceiveView then return "tuus"
+    }
+}
+
+# Stable snake_case identity tag for tests and diagnostics.
+@ public
+fn builtin_type_head_tag(SyntaxBuiltinTypeHead head) → string {
+    match head {
+        case Rational then return "rational"
+        case Ascii then return "ascii"
+        case Text then return "text"
+        case Integer then return "integer"
+        case Float then return "float"
+        case Boolean then return "boolean"
+        case Null then return "null"
+        case Void then return "void"
+        case Never then return "never"
+        case Unknown then return "unknown"
+        case Bytes then return "bytes"
+        case Regex then return "regex"
+        case RegexMatch then return "regex_match"
+        case Json then return "json"
+        case DynamicValue then return "dynamic_value"
+        case Instant then return "instant"
+        case List then return "list"
+        case Map then return "map"
+        case Ledger then return "ledger"
+        case Set then return "set"
+        case Promise then return "promise"
+        case Stream then return "stream"
+        case Queue then return "queue"
+        case Stack then return "stack"
+        case Heap then return "heap"
+        case Tensor then return "tensor"
+        case Vector then return "vector"
+        case Matrix then return "matrix"
+        case Sparse then return "sparse"
+        case Atomic then return "atomic"
+        case Interval then return "interval"
+        case Trapping then return "trapping"
+        case Wrapping then return "wrapping"
+        case Saturating then return "saturating"
+        case Words then return "words"
+        case Pages then return "pages"
+        case Complex then return "complex"
+        case Tuple then return "tuple"
+        case Record then return "record"
+        case Series then return "series"
+        case Error then return "error"
+        case Trapped then return "trapped"
+        case Template then return "template"
+        case Signed then return "signed"
+        case Unsigned then return "unsigned"
+        case Bits then return "bits"
+        case Decimal then return "decimal"
+        case Frame then return "frame"
+        case Status then return "status"
+        case Channel then return "channel"
+        case SendView then return "send_view"
+        case ReceiveView then return "receive_view"
+    }
+}
+
+# Equality check safe across modules on Faber 1.44.0.
+@ public
+fn builtin_type_head_eq(SyntaxBuiltinTypeHead a, SyntaxBuiltinTypeHead b) → bool {
+    return builtin_type_head_tag(a) ≡ builtin_type_head_tag(b)
+}
+
+# Whether this head spells capacity inside its type surface (`list`, `queue`, `stack`, `string`, `ascii`).
+@ public
+fn builtin_type_head_is_bounded_capacity(SyntaxBuiltinTypeHead head) → bool {
+    match head {
+        case List then return true
+        case Queue then return true
+        case Stack then return true
+        case Text then return true
+        case Ascii then return true
+        default then return false
+    }
+}
+
+# Whether this head is an integer store-policy wrapper (`trapping`, `wrapping`, `saturating`).
+@ public
+fn builtin_type_head_is_int_policy(SyntaxBuiltinTypeHead head) → bool {
+    match head {
+        case Trapping then return true
+        case Wrapping then return true
+        case Saturating then return true
+        default then return false
+    }
+}
+
+# Whether this head names a parameterized bracket family (`signed`, `unsigned`, `float`, `bits`, `decimal`, `words`, `pages`).
+@ public
+fn builtin_type_head_is_param_bracket_family(SyntaxBuiltinTypeHead head) → bool {
+    match head {
+        case Signed then return true
+        case Unsigned then return true
+        case Float then return true
+        case Bits then return true
+        case Decimal then return true
+        case Words then return true
+        case Pages then return true
+        default then return false
+    }
+}
+
+# Whether this head belongs to the shaped/atomic tensor family.
+@ public
+fn builtin_type_head_is_tensor_family(SyntaxBuiltinTypeHead head) → bool {
+    match head {
+        case Tensor then return true
+        case Vector then return true
+        case Matrix then return true
+        case Sparse then return true
+        case Atomic then return true
+        default then return false
+    }
+}
+
+# Whether a bare word is a retired integer type spelling (`int`, `uint`, `numerus`).
+@ public
+fn is_retired_int_type_word(string word) → bool {
+    return word ∈ ["int", "uint", "numerus"]
+}
+
+# Retired generic carrier head replacement (`promise`/`promissum` → `"async"`, `iterator`/`cursor_t` → `"generator"`).
+@ public
+fn retired_carrier_type_target(string word) → string ∪ none {
+    if word ∈ ["promise", "promissum"] then return "async"
+
+    if word ∈ ["iterator", "cursor_t"] then return "generator"
+
+    return null
+}
+
+# =========================================================================
+# Numeric width and sugar marker predicates
+# =========================================================================
+# Whether `name` is a power-of-two raw-bits shorthand (`b8`..`b512`).
+@ public
+fn is_bits_width_marker(string name) → bool {
+    return name ∈ ["b8", "b16", "b32", "b64", "b128", "b256", "b512"]
+}
+
+# Whether `name` is a standard signed integer shorthand (`i8`..`i512`).
+@ public
+fn is_signed_int_width_marker(string name) → bool {
+    return name ∈ ["i8", "i16", "i32", "i64", "i128", "i256", "i512"]
+}
+
+# Whether `name` is a standard unsigned integer shorthand (`u8`..`u512`).
+@ public
+fn is_unsigned_int_width_marker(string name) → bool {
+    return name ∈ ["u8", "u16", "u32", "u64", "u128", "u256", "u512"]
+}
+
+# Whether `name` is a standard binary-float shorthand (`f16`, `bf16`, `f32`, `f64`).
+@ public
+fn is_float_width_marker(string name) → bool {
+    return name ∈ ["f16", "bf16", "f32", "f64"]
+}
+
+# Whether `name` is the canonical fixed-point decimal shorthand (`d64`).
+@ public
+fn is_decimal_width_marker(string name) → bool {
+    return name ≡ "d64"
+}
+
+# Whether `name` is the removed `d32` decimal marker retained for diagnostics.
+@ public
+fn is_removed_decimal_marker(string name) → bool {
+    return name ≡ "d32"
+}
+
+# Whether `name` is the unbounded integer marker (`inf`).
+@ public
+fn is_inf_marker(string name) → bool {
+    return name ≡ "inf"
+}
+
+# Whether `name` resolves to a valid standalone numeric width marker (excludes bits and `d32`).
+@ public
+fn is_standalone_numeric_width(string name) → bool {
+    return is_signed_int_width_marker(name) or is_unsigned_int_width_marker(name) or is_float_width_marker(name) or is_decimal_width_marker(name) or is_inf_marker(name)
+}
+
+# Whether `name` is reserved for numeric/bits width sugar or removed `d32`.
+@ public
+fn is_standalone_width_name(string name) → bool {
+    return is_removed_decimal_marker(name) or is_bits_width_marker(name) or is_standalone_numeric_width(name)
+}
+
+fn parse_ascii_digits_u64(string digits) → u64 ∪ none {
+    let list<b8> raw ↤ digits
+    let unsigned total ← raw.length()
+
+    if total ≡ 0 then return null
+
+    if total ≻ 1 and raw[0] ↦ u8 ≡ 48 ∷ u8 {
+        return null
+    }
+
+    mut u64 acc ← 0
+
+    for exclusive total let i {
+        let u8 b ↤ raw[i ↦ signed ⊥ 0]
+
+        if b ≺ 48 ∷ u8 or b ≻ 57 ∷ u8 {
+            return null
+        }
+
+        let u64 digit ↤ b - 48 ∷ u8 ⊥ 0
+
+        if acc ≻ 1844674407370955161 ∷ u64 then return null
+
+        acc ← acc * 10 ∷ u64 + digit
+    }
+
+    return acc
+}
+
+# Whether `name` is an `i<N>` or `u<N>` spelling outside valid legacy shorthand bounds.
+@ public
+fn is_out_of_range_int_width(string name) → bool {
+    if name.length() ≺ 2 then return false
+
+    let bool is_signed ← name.starts_with("i")
+    let bool is_unsigned ← name.starts_with("u")
+
+    if ¬ is_signed and ¬ is_unsigned {
+        return false
+    }
+
+    let string tail ← name.slice(1, name.length()) ⊥ ""
+    let u64 ∪ none width ← parse_ascii_digits_u64(tail)
+
+    if width ⊨ none then return false
+
+    if width ∈ [128 ∷ u64, 256 ∷ u64, 512 ∷ u64] then return false
+
+    let u64 min_w ← when is_signed then 2 ∷ u64 else 1 ∷ u64
+    return width ≺ min_w or width ≻ 64 ∷ u64
+}
+
+fn strip_width_prefix(string name, string prefix) → string ∪ none {
+    if ¬ name.starts_with(prefix) then return null
+
+    let unsigned n ← name.length()
+
+    if n ≼ prefix.length() then return null
+
+    let string marker ← name.slice(prefix.length(), n) ⊥ ""
+
+    if is_inf_marker(marker) then return null
+
+    if is_standalone_numeric_width(marker) then return marker
+
+    return null
+}
+
+# Borrow the component float marker for complex width sugar (`cf32` → `"f32"`, `cf64` → `"f64"`).
+@ public
+fn complex_sugar_width_marker(string name) → string ∪ none {
+    switch name {
+        case "cf32" then return "f32"
+        case "cf64" then return "f64"
+        default then return null
+    }
+}
+
+# Borrow the numeric marker after `t` in tensor width sugar (`tf32`, `ti32`, `td64`).
+@ public
+fn tensor_sugar_width_marker(string name) → string ∪ none {
+    return strip_width_prefix(name, "t")
+}
+
+# Borrow the numeric marker after `v` in vector width sugar (`vf32`, `vi16`).
+@ public
+fn vector_sugar_width_marker(string name) → string ∪ none {
+    return strip_width_prefix(name, "v")
+}
+
+# Borrow the numeric marker after `m` in matrix width sugar (`mf32`, `mf64`).
+@ public
+fn matrix_sugar_width_marker(string name) → string ∪ none {
+    return strip_width_prefix(name, "m")
+}
+
+# Borrow the numeric marker after `s` in sparse width sugar (`sf32`, `sf16`).
+@ public
+fn sparsa_sugar_width_marker(string name) → string ∪ none {
+    return strip_width_prefix(name, "s")
+}
+
+# Borrow the numeric or raw-bits marker after `l` in list width sugar (`lf32`, `lb8`).
+@ public
+fn lista_sugar_width_marker(string name) → string ∪ none {
+    if ¬ name.starts_with("l") or name.length() ≼ 1 {
+        return null
+    }
+
+    let string marker ← name.slice(1, name.length()) ⊥ ""
+
+    if is_bits_width_marker(marker) then return marker
+
+    return strip_width_prefix(name, "l")
+}
+
+# =========================================================================
+# Parameterized width validation helpers
+# =========================================================================
+# Signed parameterized width bounds: `2..=65535`.
+@ public
+fn validate_signed_bit_width(u64 bits) → bool {
+    return bits ≽ 2 ∷ u64 and bits ≼ MAX_STATIC_BIT_WIDTH
+}
+
+# Unsigned parameterized width bounds: `1..=65535`.
+@ public
+fn validate_unsigned_bit_width(u64 bits) → bool {
+    return bits ≽ 1 ∷ u64 and bits ≼ MAX_STATIC_BIT_WIDTH
+}
+
+# Raw-bits parameterized width bounds: `1..=65535`.
+@ public
+fn validate_bits_width(u64 bits) → bool {
+    return bits ≽ 1 ∷ u64 and bits ≼ MAX_STATIC_BIT_WIDTH
+}
+
+# Word-array count bounds: `1..=2047`.
+@ public
+fn validate_words_count(u64 count) → bool {
+    return count ≽ 1 ∷ u64 and count ≼ MAX_WORDS_COUNT
+}
+
+# Page-buffer count bounds: `1..=65535`.
+@ public
+fn validate_pages_count(u64 count) → bool {
+    return count ≽ 1 ∷ u64 and count ≼ MAX_PAGES_COUNT
+}
+
+# Binary float format bounds: `S in 0..=1`, `E in 1..=11` (`>= 2` if `M >= 1`), `M in 0..=52`, `S+E+M <= 64`.
+@ public
+fn validate_float_format(u64 sign_bits, u64 exp_bits, u64 mant_bits) → bool {
+    if sign_bits ≻ 1 ∷ u64 then return false
+
+    if exp_bits ≺ 1 ∷ u64 or exp_bits ≻ 11 ∷ u64 {
+        return false
+    }
+
+    if mant_bits ≻ 52 ∷ u64 then return false
+
+    if mant_bits ≽ 1 ∷ u64 and exp_bits ≺ 2 ∷ u64 {
+        return false
+    }
+
+    return sign_bits + exp_bits + mant_bits ≼ 64 ∷ u64
+}
+
+# Fixed-point decimal format bounds: `W in 2..=64` and `10^S <= 2^(W - 1) - 1`.
+@ public
+fn validate_decimal_format(u64 width, u64 scale) → bool {
+    if width ≺ 2 ∷ u64 or width ≻ 64 ∷ u64 {
+        return false
+    }
+
+    let u64 exp_shift ← width - 1 ∷ u64
+    let u64 max_signed ← when exp_shift ≡ 63 ∷ u64 then 9223372036854775807 ∷ u64 else (1 ∷ u64 ⇐ (exp_shift ↦ u64)) - 1 ∷ u64
+    mut u64 pow10 ← 1
+
+    for exclusive scale {
+        if pow10 ≻ max_signed / 10 ∷ u64 then return false
+
+        pow10 ← pow10 * 10 ∷ u64
+    }
+
+    return pow10 ≼ max_signed
+}
+
+# =========================================================================
+# TypeFormLevel witnesses (`FORM_LONG` .. `FORM_PARAM_INT`)
+# =========================================================================
+@ public
+fn type_form_long() → ast.TypeFormLevel {
+    return ast.form_level(ast.FORM_LONG)
+}
+
+@ public
+fn type_form_short() → ast.TypeFormLevel {
+    return ast.form_level(ast.FORM_SHORT)
+}
+
+@ public
+fn type_form_policy() → ast.TypeFormLevel {
+    return ast.form_level(ast.FORM_POLICY)
+}
+
+@ public
+fn type_form_wrapping_inf() → ast.TypeFormLevel {
+    return ast.form_level(ast.FORM_WRAPPING_INF)
+}
+
+@ public
+fn type_form_saturating_inf() → ast.TypeFormLevel {
+    return ast.form_level(ast.FORM_SATURATING_INF)
+}
+
+@ public
+fn type_form_bare_literal() → ast.TypeFormLevel {
+    return ast.form_level(ast.FORM_BARE_LITERAL)
+}
+
+@ public
+fn type_form_ranged_int_width() → ast.TypeFormLevel {
+    return ast.form_level(ast.FORM_RANGED_INT_WIDTH)
+}
+
+@ public
+fn type_form_words_short() → ast.TypeFormLevel {
+    return ast.form_level(ast.FORM_WORDS_SHORT)
+}
+
+@ public
+fn type_form_words_long() → ast.TypeFormLevel {
+    return ast.form_level(ast.FORM_WORDS_LONG)
+}
+
+@ public
+fn type_form_param_int() → ast.TypeFormLevel {
+    return ast.form_level(ast.FORM_PARAM_INT)
+}
+
+@ public
+fn type_form_eq(ast.TypeFormLevel a, ast.TypeFormLevel b) → bool {
+    return a.tag ≡ b.tag
+}
+
+@ public
+fn type_form_name(ast.TypeFormLevel form) → string {
+    switch form.tag {
+        case 0 then return "long"
+        case 1 then return "short"
+        case 2 then return "policy"
+        case 3 then return "wrapping_inf"
+        case 4 then return "saturating_inf"
+        case 5 then return "bare_literal"
+        case 6 then return "ranged_int_width"
+        case 7 then return "words_short"
+        case 8 then return "words_long"
+        case 9 then return "param_int"
+        default then return "unknown"
+    }
+}
+
+# =========================================================================
+# Structural inspection helpers for TypeSyntaxNode
+# =========================================================================
+# Whether a union or intersection member may be flattened without losing wrapper metadata.
+@ public
+fn type_node_can_flatten(ast.TypeSyntaxNode node) → bool {
+    return ¬ node.nullable and node.mode ⊨ none
+}
+
++++ faber test
+import from "./ast"
+
+describe "builtin type heads" {
+    test "classifies English and canonical Latin built-in heads consistently" {
+        let SyntaxBuiltinTypeHead ∪ none h_str_en ← builtin_type_head_from_name("string")
+        let SyntaxBuiltinTypeHead ∪ none h_str_la ← builtin_type_head_from_name("textus")
+        assert h_str_en ⊭ none and h_str_la ⊭ none
+        assert builtin_type_head_eq(h_str_en, h_str_la)
+        assert builtin_type_head_canonical_name(h_str_en) ≡ "textus"
+
+        let SyntaxBuiltinTypeHead ∪ none h_sig_en ← builtin_type_head_from_name("signed")
+        let SyntaxBuiltinTypeHead ∪ none h_sig_la ← builtin_type_head_from_canonical("signatus")
+        assert h_sig_en ⊭ none and h_sig_la ⊭ none
+        assert builtin_type_head_eq(h_sig_en, h_sig_la)
+
+        let SyntaxBuiltinTypeHead ∪ none h_uns ← builtin_type_head_from_name("unsigned")
+        assert h_uns ⊭ none and builtin_type_head_tag(h_uns) ≡ "unsigned"
+
+        let SyntaxBuiltinTypeHead ∪ none h_list ← builtin_type_head_from_name("list")
+        assert h_list ⊭ none and builtin_type_head_is_bounded_capacity(h_list)
+
+        let SyntaxBuiltinTypeHead ∪ none h_trap ← builtin_type_head_from_name("trapping")
+        let SyntaxBuiltinTypeHead ∪ none h_wrap ← builtin_type_head_from_canonical("modulus")
+        let SyntaxBuiltinTypeHead ∪ none h_sat ← builtin_type_head_from_name("saturating")
+        assert h_trap ⊭ none and builtin_type_head_is_int_policy(h_trap)
+        assert h_wrap ⊭ none and builtin_type_head_is_int_policy(h_wrap)
+        assert h_sat ⊭ none and builtin_type_head_is_int_policy(h_sat)
+
+        assert builtin_type_head_from_name("UserWidget") ⊨ none
+        assert builtin_type_head_from_canonical("string") ⊨ none
+    }
+
+    test "classifies tensor, bracket-parameter, and retired carrier heads" {
+        let SyntaxBuiltinTypeHead ∪ none h_t ← builtin_type_head_from_name("tensor")
+        let SyntaxBuiltinTypeHead ∪ none h_v ← builtin_type_head_from_name("vector")
+        let SyntaxBuiltinTypeHead ∪ none h_m ← builtin_type_head_from_name("matrix")
+        let SyntaxBuiltinTypeHead ∪ none h_s ← builtin_type_head_from_name("sparse")
+        let SyntaxBuiltinTypeHead ∪ none h_a ← builtin_type_head_from_name("atomic")
+        assert h_t ⊭ none and builtin_type_head_is_tensor_family(h_t)
+        assert h_v ⊭ none and builtin_type_head_is_tensor_family(h_v)
+        assert h_m ⊭ none and builtin_type_head_is_tensor_family(h_m)
+        assert h_s ⊭ none and builtin_type_head_is_tensor_family(h_s)
+        assert h_a ⊭ none and builtin_type_head_is_tensor_family(h_a)
+
+        let SyntaxBuiltinTypeHead ∪ none h_bits ← builtin_type_head_from_name("bits")
+        let SyntaxBuiltinTypeHead ∪ none h_dec ← builtin_type_head_from_name("decimal")
+        let SyntaxBuiltinTypeHead ∪ none h_w ← builtin_type_head_from_name("words")
+        let SyntaxBuiltinTypeHead ∪ none h_p ← builtin_type_head_from_name("pages")
+        assert h_bits ⊭ none and builtin_type_head_is_param_bracket_family(h_bits)
+        assert h_dec ⊭ none and builtin_type_head_is_param_bracket_family(h_dec)
+        assert h_w ⊭ none and builtin_type_head_is_param_bracket_family(h_w)
+        assert h_p ⊭ none and builtin_type_head_is_param_bracket_family(h_p)
+
+        assert is_retired_int_type_word("int")
+        assert is_retired_int_type_word("uint")
+        assert is_retired_int_type_word("numerus")
+        assert ¬ is_retired_int_type_word("signed")
+
+        assert (retired_carrier_type_target("promise") ⁇ "") ≡ "async"
+        assert (retired_carrier_type_target("iterator") ⁇ "") ≡ "generator"
+        assert retired_carrier_type_target("list") ⊨ none
+    }
+}
+
+describe "numeric width markers and sugar" {
+    test "recognizes standalone widths and rejects out-of-range shorthands" {
+        assert is_standalone_width_name("i8")
+        assert is_standalone_width_name("i128")
+        assert is_standalone_width_name("u8")
+        assert is_standalone_width_name("u128")
+        assert is_standalone_width_name("f32")
+        assert is_standalone_width_name("f64")
+        assert is_standalone_width_name("bf16")
+        assert is_standalone_width_name("d64")
+        assert is_standalone_width_name("d32")
+        assert is_standalone_width_name("inf")
+        assert is_standalone_width_name("b8")
+        assert is_standalone_width_name("b64")
+        assert ¬ is_standalone_numeric_width("d32")
+        assert ¬ is_standalone_numeric_width("b8")
+
+        assert is_out_of_range_int_width("i0")
+        assert is_out_of_range_int_width("i1")
+        assert is_out_of_range_int_width("u0")
+        assert is_out_of_range_int_width("i65")
+        assert is_out_of_range_int_width("u65")
+        assert ¬ is_out_of_range_int_width("i8")
+        assert ¬ is_out_of_range_int_width("i128")
+        assert ¬ is_out_of_range_int_width("u1")
+        assert ¬ is_out_of_range_int_width("index")
+    }
+
+    test "extracts sugar width markers without reserving inf or d32 identifiers" {
+        assert (lista_sugar_width_marker("lf32") ⁇ "") ≡ "f32"
+        assert (lista_sugar_width_marker("lb8") ⁇ "") ≡ "b8"
+        assert lista_sugar_width_marker("linf") ⊨ none
+        assert lista_sugar_width_marker("ld32") ⊨ none
+
+        assert (tensor_sugar_width_marker("tf32") ⁇ "") ≡ "f32"
+        assert tensor_sugar_width_marker("tinf") ⊨ none
+        assert tensor_sugar_width_marker("tb8") ⊨ none
+
+        assert (vector_sugar_width_marker("vf16") ⁇ "") ≡ "f16"
+        assert (matrix_sugar_width_marker("mf64") ⁇ "") ≡ "f64"
+        assert (sparsa_sugar_width_marker("si32") ⁇ "") ≡ "i32"
+        assert sparsa_sugar_width_marker("sinf") ⊨ none
+
+        assert (complex_sugar_width_marker("cf32") ⁇ "") ≡ "f32"
+        assert (complex_sugar_width_marker("cf64") ⁇ "") ≡ "f64"
+        assert complex_sugar_width_marker("cf16") ⊨ none
+    }
+
+    test "validates parameterized width bounds accurately" {
+        assert validate_signed_bit_width(2 ∷ u64)
+        assert validate_signed_bit_width(65535 ∷ u64)
+        assert ¬ validate_signed_bit_width(1 ∷ u64)
+        assert ¬ validate_signed_bit_width(65536 ∷ u64)
+
+        assert validate_unsigned_bit_width(1 ∷ u64)
+        assert ¬ validate_unsigned_bit_width(0 ∷ u64)
+
+        assert validate_bits_width(1 ∷ u64)
+        assert validate_bits_width(65535 ∷ u64)
+        assert ¬ validate_bits_width(0 ∷ u64)
+
+        assert validate_words_count(1 ∷ u64)
+        assert validate_words_count(2047 ∷ u64)
+        assert ¬ validate_words_count(0 ∷ u64)
+        assert ¬ validate_words_count(2048 ∷ u64)
+
+        assert validate_pages_count(1 ∷ u64)
+        assert validate_pages_count(65535 ∷ u64)
+        assert ¬ validate_pages_count(0 ∷ u64)
+
+        assert validate_float_format(1 ∷ u64, 8 ∷ u64, 23 ∷ u64)
+        assert validate_float_format(0 ∷ u64, 8 ∷ u64, 0 ∷ u64)
+        assert ¬ validate_float_format(1 ∷ u64, 1 ∷ u64, 1 ∷ u64)
+        assert ¬ validate_float_format(2 ∷ u64, 8 ∷ u64, 23 ∷ u64)
+
+        assert validate_decimal_format(64 ∷ u64, 8 ∷ u64)
+        assert ¬ validate_decimal_format(1 ∷ u64, 0 ∷ u64)
+        assert ¬ validate_decimal_format(8 ∷ u64, 5 ∷ u64)
+    }
+}
+
+describe "TypeFormLevel witnesses" {
+    test "exposes all ten exact FORM_LONG..FORM_PARAM_INT witnesses" {
+        assert type_form_long().tag ≡ ast.FORM_LONG
+        assert type_form_short().tag ≡ ast.FORM_SHORT
+        assert type_form_policy().tag ≡ ast.FORM_POLICY
+        assert type_form_wrapping_inf().tag ≡ ast.FORM_WRAPPING_INF
+        assert type_form_saturating_inf().tag ≡ ast.FORM_SATURATING_INF
+        assert type_form_bare_literal().tag ≡ ast.FORM_BARE_LITERAL
+        assert type_form_ranged_int_width().tag ≡ ast.FORM_RANGED_INT_WIDTH
+        assert type_form_words_short().tag ≡ ast.FORM_WORDS_SHORT
+        assert type_form_words_long().tag ≡ ast.FORM_WORDS_LONG
+        assert type_form_param_int().tag ≡ ast.FORM_PARAM_INT
+
+        assert type_form_name(type_form_long()) ≡ "long"
+        assert type_form_name(type_form_short()) ≡ "short"
+        assert type_form_name(type_form_policy()) ≡ "policy"
+        assert type_form_name(type_form_wrapping_inf()) ≡ "wrapping_inf"
+        assert type_form_name(type_form_saturating_inf()) ≡ "saturating_inf"
+        assert type_form_name(type_form_bare_literal()) ≡ "bare_literal"
+        assert type_form_name(type_form_ranged_int_width()) ≡ "ranged_int_width"
+        assert type_form_name(type_form_words_short()) ≡ "words_short"
+        assert type_form_name(type_form_words_long()) ≡ "words_long"
+        assert type_form_name(type_form_param_int()) ≡ "param_int"
+        assert type_form_eq(type_form_param_int(), ast.form_level(ast.FORM_PARAM_INT))
+    }
+}

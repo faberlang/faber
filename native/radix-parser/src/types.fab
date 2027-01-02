@@ -1,0 +1,3090 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Parses type heads, qualified paths, generic type/size/policy arguments,
+optional/union/intersection types, tensor/vector/matrix/sparse/atomic/promise/
+function types, numeric widths, parameterized bracket widths, type holes,
+range arguments, and shape syntax over the shared D3 \texttt{Parser} cursor.
+Mirrors \texttt{crates/radix-parser/src/types.rs} at freeze \texttt{eddf125c0}.
+
+\subsection*{Expression Child-Reader Boundary}
+Size and range expression subterms enclosed in \texttt{(...)} delegate to a
+caller-supplied \texttt{ExprReader} callback so \texttt{\#5021} can wire the
+full \texttt{\#5016} expression parser without creating a circular import.
+Named versus positional size arguments are recorded distinctly in
+\texttt{TypeParseState.size\_args}.
+
+\subsection*{Diagnostics and Recovery}
+Invalid numeric widths, retired wrappers/spellings, malformed argument lists,
+and unclosed \texttt{<...>}, \texttt{[...]}, and \texttt{(...)} delimiters
+record structured parse diagnostics and recover finitely with exact cursor
+positions.
+
++++ faber
+# Type head, generic argument, range, and shape parser for `radix_parser`.
+# Mirrors `crates/radix-parser/src/types.rs` (freeze `eddf125c0`).
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "radix-syntax:types" let syntax_types
+import from "./parser"
+
+@ public
+const unsigned MAX_TUPLE_ARITY = 16
+
+# =========================================================================
+# Public state, size-arg classification, and callback types
+# =========================================================================
+# Distinguishes positional size arguments (`size 4`, `[2, 3]`) from named ones (`rows: size 4`).
+@ public
+enum SizeArgKind {
+    PositionalSize,
+    NamedSize
+}
+
+# Recorded metadata for a parsed size argument (named vs positional).
+@ public
+class SizeArg {
+    let SizeArgKind kind
+    let ast.Ident ∪ none label
+    let bool explicit_size_keyword
+    let ast.ShapeExpr shape
+    let ids.ExprId ∪ none expr
+    let span_mod.Span span
+}
+
+# Association between an allocated `TypeSyntaxId` and its classified built-in head.
+@ public
+class TypeHeadEntry {
+    let ids.TypeSyntaxId ty
+    let syntax_types.SyntaxBuiltinTypeHead head
+}
+
+# Per-parse side state owned by type parsing (avoids editing `parser.fab`).
+@ public
+class TypeParseState {
+    mut bool bracketed_shape_context = false
+    mut bool tensor_shape_range_context = false
+    mut list<TypeHeadEntry> builtin_heads = []
+    mut list<SizeArg> size_args = []
+    mut list<ids.ExprId> delegated_exprs = []
+
+    fn set_bracketed_context(bool enabled) → bool {
+        let bool previous ← self.bracketed_shape_context
+        self.bracketed_shape_context ← enabled
+        return previous
+    }
+
+    fn set_range_context(bool enabled) → bool {
+        let bool previous ← self.tensor_shape_range_context
+        self.tensor_shape_range_context ← enabled
+        return previous
+    }
+
+    fn record_head(ids.TypeSyntaxId id, syntax_types.SyntaxBuiltinTypeHead head) → void {
+        self.builtin_heads.append(TypeHeadEntry { ty ← id, head ← head })
+    }
+
+    fn record_size(SizeArgKind kind, ast.Ident ∪ none label, bool explicit_kw, ast.ShapeExpr shape, ids.ExprId ∪ none expr, span_mod.Span arg_span) → void {
+        self.size_args.append(SizeArg { kind ← kind, label ← label, explicit_size_keyword ← explicit_kw, shape ← shape, expr ← expr, span ← arg_span })
+    }
+
+    fn record_expr(ids.ExprId expr_id) → void {
+        self.delegated_exprs.append(expr_id)
+    }
+
+    fn last_expr() → ids.ExprId ∪ none {
+        let unsigned count ↤ self.delegated_exprs.length()
+
+        if count ≡ 0 then return null
+
+        let signed last_idx ← (count ↦ signed ⊥ 0) - 1
+        return self.delegated_exprs[last_idx]
+    }
+}
+
+# Construct fresh type-parser state for one parse pass.
+@ public
+fn make_type_parse_state() → TypeParseState {
+    return TypeParseState {}
+}
+
+# Look up the parser-classified built-in head recorded for `id`, if any.
+@ public
+fn type_head_of(TypeParseState state, ids.TypeSyntaxId id) → syntax_types.SyntaxBuiltinTypeHead ∪ none {
+    for from state.builtin_heads let entry {
+        if entry.ty.same(id) then return entry.head
+    }
+
+    return null
+}
+
+# Default expression child-reader delegating to D3's `parser.parse_expr`.
+@ public
+fn default_expr_reader(parser.Parser p, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    return p.parse_expr(parent)
+}
+
+# =========================================================================
+# Token inspection helpers
+# =========================================================================
+fn span_of_tok(token.Token tok) → span_mod.Span {
+    if tok.end ≺ tok.start then return span_mod.span_empty(tok.start)
+
+    return span_mod.span_new(tok.start, tok.end)
+}
+
+fn tok_ident_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case Ident let symbol_id then return symbol_id
+        default then return null
+    }
+}
+
+fn tok_is_ident_or_tag(token.Token tok) → bool {
+    return tok_ident_sym(tok) ⊭ none
+}
+
+fn tok_integer_val(token.Token tok) → u64 ∪ none {
+    match tok.kind {
+        case token.TokenKind.Integer let value then return value
+        default then return null
+    }
+}
+
+fn tok_is_float_text(token.Token tok) → bool {
+    match tok.kind {
+        case FloatText let ?, ? then return true
+        default then return false
+    }
+}
+
+fn tok_is_underscore(token.Token tok) → bool {
+    match tok.kind {
+        case Underscore let ? then return true
+        default then return false
+    }
+}
+
+fn tok_is_lt(token.Token tok) → bool {
+    match tok.kind {
+        case LtAscii then return true
+        default then return false
+    }
+}
+
+fn tok_is_gt(token.Token tok) → bool {
+    match tok.kind {
+        case GtAscii then return true
+        default then return false
+    }
+}
+
+fn tok_is_comma(token.Token tok) → bool {
+    match tok.kind {
+        case Comma then return true
+        default then return false
+    }
+}
+
+fn tok_is_dot(token.Token tok) → bool {
+    match tok.kind {
+        case Dot then return true
+        default then return false
+    }
+}
+
+fn tok_is_lparen(token.Token tok) → bool {
+    match tok.kind {
+        case LParen then return true
+        default then return false
+    }
+}
+
+fn tok_is_rparen(token.Token tok) → bool {
+    match tok.kind {
+        case RParen then return true
+        default then return false
+    }
+}
+
+fn tok_is_plus(token.Token tok) → bool {
+    match tok.kind {
+        case Plus then return true
+        default then return false
+    }
+}
+
+fn tok_is_minus(token.Token tok) → bool {
+    match tok.kind {
+        case Minus then return true
+        default then return false
+    }
+}
+
+fn tok_is_star(token.Token tok) → bool {
+    match tok.kind {
+        case Star then return true
+        default then return false
+    }
+}
+
+fn tok_is_slash(token.Token tok) → bool {
+    match tok.kind {
+        case Slash then return true
+        default then return false
+    }
+}
+
+fn tok_is_arrow(token.Token tok) → bool {
+    match tok.kind {
+        case Arrow then return true
+        default then return false
+    }
+}
+
+fn tok_is_exit_arrow(token.Token tok) → bool {
+    match tok.kind {
+        case ExitArrow then return true
+        default then return false
+    }
+}
+
+fn tok_is_cup(token.Token tok) → bool {
+    match tok.kind {
+        case Cup then return true
+        default then return false
+    }
+}
+
+fn tok_is_cap(token.Token tok) → bool {
+    match tok.kind {
+        case Cap then return true
+        default then return false
+    }
+}
+
+fn tok_is_question(token.Token tok) → bool {
+    match tok.kind {
+        case Question then return true
+        default then return false
+    }
+}
+
+fn tok_is_dotdot(token.Token tok) → bool {
+    match tok.kind {
+        case DotDot then return true
+        default then return false
+    }
+}
+
+fn tok_is_ellipsis(token.Token tok) → bool {
+    match tok.kind {
+        case Ellipsis then return true
+        default then return false
+    }
+}
+
+fn tok_is_infinity(token.Token tok) → bool {
+    match tok.kind {
+        case Infinity then return true
+        default then return false
+    }
+}
+
+fn tok_is_arith_op(token.Token tok) → bool {
+    return tok_is_plus(tok) or tok_is_minus(tok) or tok_is_slash(tok)
+}
+
+fn tok_is_string_lit(token.Token tok) → bool {
+    match tok.kind {
+        case StringLit let ? then return true
+        default then return false
+    }
+}
+
+fn tok_is_big_int(token.Token tok) → bool {
+    match tok.kind {
+        case BigInteger let ? then return true
+        default then return false
+    }
+}
+
+fn eat_lt(parser.Parser p) → bool {
+    if ¬ tok_is_lt(p.peek()) then return false
+
+    p.advance()
+    return true
+}
+
+fn eat_gt(parser.Parser p) → bool {
+    if ¬ tok_is_gt(p.peek()) then return false
+
+    p.advance()
+    return true
+}
+
+fn eat_comma(parser.Parser p) → bool {
+    if ¬ tok_is_comma(p.peek()) then return false
+
+    p.advance()
+    return true
+}
+
+fn eat_rbracket(parser.Parser p) → bool {
+    if ¬ parser.token_is_rbracket(p.peek()) then return false
+
+    p.advance()
+    return true
+}
+
+fn eat_minus(parser.Parser p) → bool {
+    if ¬ tok_is_minus(p.peek()) then return false
+
+    p.advance()
+    return true
+}
+
+fn eat_cup(parser.Parser p) → bool {
+    if ¬ tok_is_cup(p.peek()) then return false
+
+    p.advance()
+    return true
+}
+
+fn eat_cap(parser.Parser p) → bool {
+    if ¬ tok_is_cap(p.peek()) then return false
+
+    p.advance()
+    return true
+}
+
+fn eat_exit_arrow(parser.Parser p) → bool {
+    if ¬ tok_is_exit_arrow(p.peek()) then return false
+
+    p.advance()
+    return true
+}
+
+fn eat_arrow(parser.Parser p) → bool {
+    if ¬ tok_is_arrow(p.peek()) then return false
+
+    p.advance()
+    return true
+}
+
+fn expect_gt(parser.Parser p, string context) → bool {
+    if eat_gt(p) then return true
+
+    p.record_error("E0357", diagnostic.UnterminatedTypeParams, p.current_span(), "expected '>' to close §"(context))
+    return false
+}
+
+fn expect_rbracket(parser.Parser p, string context) → bool {
+    if eat_rbracket(p) then return true
+
+    p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ']' to close §"(context))
+    return false
+}
+
+fn expect_rparen(parser.Parser p, string context) → bool {
+    if p.eat_rparen() then return true
+
+    p.record_error("E0357", diagnostic.UnterminatedGroup, p.current_span(), "expected ')' to close §"(context))
+    return false
+}
+
+fn parse_ident_tok(parser.Parser p) → ast.Ident ∪ none {
+    let token.Token tok ← p.peek()
+    let symbol.SymbolId ∪ none sym ← tok_ident_sym(tok)
+
+    if sym ⊨ none {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected identifier in type syntax")
+        return null
+    }
+
+    p.advance()
+    return ast.ident_new(sym, span_of_tok(tok))
+}
+
+fn synthetic_ident(parser.Parser p, string spelling, span_mod.Span id_span) → ast.Ident {
+    let symbol.SymbolId sym ← p.interner.intern(spelling)
+    return ast.ident_new(sym, id_span)
+}
+
+fn alloc_type(parser.Parser p, ast.TypeSyntaxKind kind, span_mod.Span ty_span, ast.TypeMode ∪ none mode, ast.TypeFormLevel form) → ids.TypeSyntaxId ⇥ storage.StorageError {
+    return p.ast.insert_type_syntax(ast.type_syntax_node_new(kind, ty_span, mode, false, form, null), null)
+}
+
+fn alloc_type_with_label(parser.Parser p, ast.TypeSyntaxKind kind, span_mod.Span ty_span, ast.TypeMode ∪ none mode, ast.TypeFormLevel form, ast.Ident ∪ none label) → ids.TypeSyntaxId ⇥ storage.StorageError {
+    return p.ast.insert_type_syntax(ast.type_syntax_node_new(kind, ty_span, mode, false, form, label), null)
+}
+
+fn alloc_named_type(parser.Parser p, ast.Ident name, list<ast.GenericArg> args, span_mod.Span ty_span, ast.TypeMode ∪ none mode, ast.TypeFormLevel form) → ids.TypeSyntaxId ⇥ storage.StorageError {
+    let ast.TypeSyntaxKind kind ← variant NamedType { name ← name, args ← args }
+    return alloc_type(p, kind, ty_span, mode, form)
+}
+
+fn list_has_string(list<string> items, string target) → bool {
+    for from items let item {
+        if item ≡ target then return true
+    }
+
+    return false
+}
+
+fn tok_matches_closer(token.Token tok, string closer) → bool {
+    switch closer {
+        case ">" then return tok_is_gt(tok)
+        case "]" then return parser.token_is_rbracket(tok)
+        default then return tok_is_rparen(tok)
+    }
+}
+
+# Advance across ',' inside a delimited list; returns true to continue parsing items.
+fn consume_list_separator(parser.Parser p, string closer, diagnostic.ParseErrorKind err_kind, string context) → bool {
+    if eat_comma(p) {
+        if tok_matches_closer(p.peek(), closer) {
+            p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "trailing comma in §"(context))
+            return false
+        }
+
+        return true
+    }
+
+    if tok_matches_closer(p.peek(), closer) or p.is_at_end() then return false
+
+    p.record_error("E0357", err_kind, p.current_span(), "expected ',' or '§' in §"(closer, context))
+    return false
+}
+
+# =========================================================================
+# Structural tag helpers (for tests and downstream audits)
+# =========================================================================
+@ public
+fn type_kind_tag(ast.TypeSyntaxKind kind) → string {
+    match kind {
+        case InferType then return "infer"
+        case UnionHoleType then return "union_hole"
+        case FieldListHoleType then return "field_list_hole"
+        case NamedType let ?, ? then return "named"
+        case QualifiedType let ?, ? then return "qualified"
+        case TensorType let ?, ? then return "tensor"
+        case SparseType let ?, ? then return "sparse"
+        case VectorType let ?, ? then return "vector"
+        case MatrixType let ?, ? then return "matrix"
+        case AtomicType let ? then return "atomic"
+        case PromiseFailableType let ?, ? then return "promise_failable"
+        case AsyncCursorType let ?, ? then return "async_cursor"
+        case FuncType let ?, ?, ?, ?, ?, ?, ? then return "func"
+        case UnionType let ? then return "union"
+        case IntersectionType let ? then return "intersection"
+        case ParamIntType let ?, ? then return "param_int"
+        case ParamFloatType let ?, ?, ? then return "param_float"
+        case ParamBitsType let ? then return "param_bits"
+        case ParamDecimalType let ?, ? then return "param_decimal"
+        case ParamWordsType let ? then return "param_words"
+        case ParamPagesType let ? then return "param_pages"
+        case PointType let ? then return "point"
+        case FieldType let ?, ?, ?, ? then return "field"
+    }
+}
+
+@ public
+fn generic_arg_tag(ast.GenericArg arg) → string {
+    match arg {
+        case ArgType let ? then return "type"
+        case ArgSize let ? then return "size"
+        case ArgPolicy let ?, ? then return "policy"
+        case ArgPolicyInfer let ? then return "policy_infer"
+        case ArgName let ? then return "name"
+        case ArgRange let ? then return "range"
+    }
+}
+
+@ public
+fn shape_expr_tag(ast.ShapeExpr shape) → string {
+    match shape {
+        case ShapeInfer let ? then return "infer"
+        case ShapeLiteral let ?, ? then return "literal"
+        case ShapeVar let ? then return "var"
+        case ShapeProj let ?, ?, ? then return "proj"
+        case ShapeLift let ?, ?, ? then return "lift"
+        case ShapeTuple let ?, ? then return "tuple"
+        case ShapeRange let ? then return "range"
+    }
+}
+
+@ public
+fn range_bound_tag(ast.RangeBound bound) → string {
+    match bound {
+        case BoundInt let ?, ?, ? then return "int"
+        case BoundFloat let ?, ?, ?, ? then return "float"
+        case BoundUnbounded let ?, ? then return "unbounded"
+        case BoundName let ?, ?, ? then return "name"
+    }
+}
+
+# =========================================================================
+# Synthetic width element and policy-form classification
+# =========================================================================
+# Intern a bare width marker element for width-sugar heads (`tf32`, `lf32`, `cf32`).
+@ public
+fn width_element_type_expr(parser.Parser p, string width, span_mod.Span ty_span, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ⇥ storage.StorageError {
+    let ast.Ident elem_ident ← synthetic_ident(p, width, ty_span)
+    let ast.TypeSyntaxKind kind ← variant NamedType { name ← elem_ident, args ← [] }
+    return p.ast.insert_type_syntax(ast.type_syntax_node_new(kind, ty_span, null, false, syntax_types.type_form_short(), null), parent)
+}
+
+fn generic_arg_is_marker(parser.Parser p, ast.GenericArg arg, string expected_en, string expected_la) → bool {
+    match arg {
+        case ArgName let ident {
+            let string text ← p.interner.resolve(ident.name) ⁇ ""
+            return text ≡ expected_en or text ≡ expected_la
+        }
+        case ArgType let ty_id {
+            let ast.TypeSyntaxNode ∪ none node ← (p.ast.type_syntax(ty_id) ⊥ null)
+
+            if node ⊨ none then return false
+
+            match node.kind {
+                case NamedType let ident, nested {
+                    if nested.length() ≢ 0 then return false
+
+                    let string text ← p.interner.resolve(ident.name) ⁇ ""
+                    return text ≡ expected_en or text ≡ expected_la
+                }
+                default then return false
+            }
+        }
+        default then return false
+    }
+}
+
+fn has_range_arg(list<ast.GenericArg> args) → bool {
+    for from args let arg {
+        match arg {
+            case ArgRange let ? then return true
+            default then pass
+        }
+    }
+
+    return false
+}
+
+fn compute_policy_form(parser.Parser p, syntax_types.SyntaxBuiltinTypeHead ∪ none head, list<ast.GenericArg> args, ast.TypeFormLevel current) → ast.TypeFormLevel {
+    if head ⊨ none or args.length() ≡ 0 then return current
+
+    if ¬ syntax_types.builtin_type_head_is_int_policy(head) then return current
+
+    let ast.GenericArg first ← args[0]
+    let string tag ← syntax_types.builtin_type_head_tag(head)
+
+    if generic_arg_is_marker(p, first, "inf", "inf") {
+        if tag ≡ "wrapping" then return syntax_types.type_form_wrapping_inf()
+
+        if tag ≡ "saturating" then return syntax_types.type_form_saturating_inf()
+    }
+
+    if has_range_arg(args) and (generic_arg_is_marker(p, first, "signed", "signatus") or generic_arg_is_marker(p, first, "int", "numerus")) {
+        return syntax_types.type_form_ranged_int_width()
+    }
+
+    if tag ≡ "trapping" then return syntax_types.type_form_policy()
+
+    return current
+}
+
+# =========================================================================
+# Delegated expression child-reader helper
+# =========================================================================
+fn invoke_expr_reader(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    let ids.ExprId ∪ none expr_id ← reader(p, parent)
+
+    if expr_id ⊭ none {
+        state.record_expr(expr_id)
+    }
+
+    return expr_id
+}
+
+# =========================================================================
+# Range argument and bound parsing
+# =========================================================================
+fn paren_bound_len(parser.Parser p, unsigned offset) → unsigned ∪ none {
+    if ¬ tok_is_lparen(p.peek_at(offset)) then return null
+
+    mut unsigned depth ← 0
+    mut unsigned step ← 0
+
+    for ∞ while step ≺ 64 {
+        let token.Token cur ← p.peek_at(offset + step)
+
+        if cur.is_eof() then return null
+
+        if tok_is_lparen(cur) {
+            depth ↑
+        }
+        elif tok_is_rparen(cur) {
+            if depth ≡ 0 then return null
+
+            depth ↓
+
+            if depth ≡ 0 then return step + 1
+        }
+
+        step ↑
+    }
+
+    return null
+}
+
+fn range_bound_len(parser.Parser p, unsigned offset) → unsigned ∪ none {
+    if tok_is_lparen(p.peek_at(offset)) then return paren_bound_len(p, offset)
+
+    let bool neg ← tok_is_minus(p.peek_at(offset))
+    let unsigned at ← when neg then offset + 1 else offset
+    let token.Token tok ← p.peek_at(at)
+
+    if tok_integer_val(tok) ⊭ none or tok_is_float_text(tok) or tok_is_infinity(tok) {
+        return at + 1 - offset
+    }
+
+    if neg or ¬ tok_is_ident_or_tag(tok) then return null
+
+    let unsigned name_at ← when p.token_is_word(tok, "size") or p.token_is_word(tok, "magnitudo") then at + 1 else at
+
+    if ¬ tok_is_ident_or_tag(p.peek_at(name_at)) then return null
+
+    let unsigned end ← name_at + 1
+    let token.Token op ← p.peek_at(end)
+
+    if (tok_is_plus(op) or tok_is_minus(op)) and tok_integer_val(p.peek_at(end + 1)) ⊭ none {
+        return end + 2 - offset
+    }
+
+    return end - offset
+}
+
+fn looks_like_range_arg(parser.Parser p) → bool {
+    let unsigned ∪ none len ← range_bound_len(p, 0)
+
+    if len ⊨ none then return false
+
+    let token.Token op ← p.peek_at(len)
+    return tok_is_dotdot(op) or tok_is_ellipsis(op)
+}
+
+fn looks_like_sized_range_arg(parser.Parser p) → bool {
+    if ¬ p.check_word_pair("size", "magnitudo") then return false
+
+    let unsigned ∪ none len ← range_bound_len(p, 1)
+
+    if len ⊨ none then return false
+
+    let token.Token op ← p.peek_at(1 + len)
+    return tok_is_dotdot(op) or tok_is_ellipsis(op)
+}
+
+fn parse_range_bound_from_paren(parser.Parser p, mut TypeParseState state, span_mod.Span start, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.RangeBound ∪ none ⇥ storage.StorageError {
+    p.advance()
+    let ids.ExprId ∪ none delegated ← invoke_expr_reader(p, mut state, parent, reader)
+    expect_rparen(p, "range bound expression")
+
+    if delegated ⊨ none {
+        p.record_error("E0357", diagnostic.TypeInvalid, start, "expected range bound expression inside '(...)'")
+        return null
+    }
+
+    let span_mod.Span full ← span_mod.span_merge(start, p.previous_span())
+    return variant BoundName { name ← synthetic_ident(p, "__expr", full), lifted ← false, span ← full }
+}
+
+fn parse_range_type_bound(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.RangeBound ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+
+    if tok_is_lparen(p.peek()) then return parse_range_bound_from_paren(p, mut state, start, parent, reader)
+
+    let bool negative ← eat_minus(p)
+    let token.Token tok ← p.peek()
+
+    match tok.kind {
+        case token.TokenKind.Integer let value {
+            p.advance()
+            return variant BoundInt { digits ← "§"(value), negative ← negative, span ← span_mod.span_merge(start, p.previous_span()) }
+        }
+        case Infinity {
+            p.advance()
+            return variant BoundUnbounded { negative ← negative, span ← span_mod.span_merge(start, p.previous_span()) }
+        }
+        case FloatText let value, text {
+            p.advance()
+            return variant BoundFloat { value ← when negative then -value else value, text ← text, negative ← negative, span ← span_mod.span_merge(start, p.previous_span()) }
+        }
+        case Ident let ? {
+            if negative {
+                p.record_error("E0357", diagnostic.TypeInvalid, start, "negative sign is not permitted before a named range bound")
+                return null
+            }
+
+            let bool lifted ← p.eat_word_pair("size", "magnitudo")
+            let ast.Ident ∪ none name ← parse_ident_tok(p)
+
+            if name ⊨ none then return null
+
+            if (tok_is_plus(p.peek()) or tok_is_minus(p.peek())) and tok_integer_val(p.peek_at(1)) ⊭ none {
+                p.advance()
+                p.advance()
+            }
+
+            return variant BoundName { name ← name, lifted ← lifted, span ← span_mod.span_merge(start, p.previous_span()) }
+        }
+        default {
+            p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected range bound")
+            return null
+        }
+    }
+}
+
+# Parse a range argument (`lo ‥ hi` or `lo … hi`), delegating parenthesized subterms to `reader`.
+@ public
+fn parse_range_arg(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.RangeArg ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let ast.RangeBound ∪ none lo ← parse_range_type_bound(p, mut state, parent, reader)
+
+    if lo ⊨ none then return null
+
+    mut ast.RangeKind kind ← ast.RangeExclusive
+
+    if tok_is_ellipsis(p.peek()) {
+        p.advance()
+        kind ← ast.RangeInclusive
+    }
+    elif tok_is_dotdot(p.peek()) {
+        p.advance()
+        kind ← ast.RangeExclusive
+    }
+    else {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected range operator '‥' or '…'")
+        return null
+    }
+
+    let ast.RangeBound ∪ none hi ← parse_range_type_bound(p, mut state, parent, reader)
+
+    if hi ⊨ none then return null
+
+    return ast.RangeArg { lo ← lo, hi ← hi, kind ← kind, sized ← false, span ← span_mod.span_merge(start, p.previous_span()) }
+}
+
+# =========================================================================
+# Shape and extent parsing
+# =========================================================================
+fn parse_one_shape_dim(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.ShapeExpr ∪ none ⇥ storage.StorageError {
+    if looks_like_range_arg(p) {
+        if ¬ state.tensor_shape_range_context {
+            p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "shape range requires tensor or list capacity context")
+        }
+
+        let ast.RangeArg ∪ none range ← parse_range_arg(p, mut state, parent, reader)
+
+        if range ⊨ none then return null
+
+        return variant ShapeRange { range ← range }
+    }
+
+    let bool prev_range ← state.set_range_context(false)
+    let ast.ShapeExpr ∪ none dim ← parse_shape_expr(p, mut state, parent, reader)
+    state.set_range_context(prev_range)
+    return dim
+}
+
+fn parse_shape_dimensions(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → list<ast.ShapeExpr> ⇥ storage.StorageError {
+    p.advance()
+    mut list<ast.ShapeExpr> dims ← []
+
+    if parser.token_is_rbracket(p.peek()) {
+        p.advance()
+        return dims
+    }
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.ShapeExpr ∪ none dim ← parse_one_shape_dim(p, mut state, parent, reader)
+
+        if dim ⊭ none {
+            dims.append(dim)
+        }
+
+        if ¬ consume_list_separator(p, "]", diagnostic.UnterminatedGroup, "shape dimensions") then break
+
+        if ¬ p.ensure_progress(before, "shape_dimensions") then break
+    }
+
+    expect_rbracket(p, "shape dimensions")
+    return dims
+}
+
+fn parse_shape_lift_extent(parser.Parser p, mut TypeParseState state, span_mod.Span lift_start, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.ShapeExpr ∪ none ⇥ storage.StorageError {
+    if tok_is_underscore(p.peek()) {
+        let span_mod.Span sp ← p.current_span()
+        p.advance()
+        return variant ShapeInfer { span ← span_mod.span_merge(lift_start, sp) }
+    }
+
+    if parser.token_is_lbracket(p.peek()) {
+        let list<ast.ShapeExpr> dims ← parse_shape_dimensions(p, mut state, parent, reader)
+        return variant ShapeTuple { dims ← dims, span ← span_mod.span_merge(lift_start, p.previous_span()) }
+    }
+
+    if eat_minus(p) {
+        let u64 ∪ none neg_val ← tok_integer_val(p.peek())
+
+        if neg_val ⊨ none {
+            p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected natural constant after '-' in size lift")
+            return null
+        }
+
+        p.advance()
+        return variant ShapeLift { name ← null, literal ← neg_val, span ← span_mod.span_merge(lift_start, p.previous_span()) }
+    }
+
+    let u64 ∪ none lit ← tok_integer_val(p.peek())
+
+    if lit ⊭ none {
+        p.advance()
+        return variant ShapeLift { name ← null, literal ← lit, span ← span_mod.span_merge(lift_start, p.previous_span()) }
+    }
+
+    if tok_is_lparen(p.peek()) {
+        p.advance()
+        let ids.ExprId ∪ none ? ← invoke_expr_reader(p, mut state, parent, reader)
+        expect_rparen(p, "size lift expression")
+        let span_mod.Span full ← span_mod.span_merge(lift_start, p.previous_span())
+        return variant ShapeLift { name ← null, literal ← null, span ← full }
+    }
+
+    let ast.Ident ∪ none base ← parse_ident_tok(p)
+
+    if base ⊨ none then return null
+
+    if p.eat_dot() {
+        let ast.Ident ∪ none member ← parse_ident_tok(p)
+
+        if member ⊨ none then return variant ShapeLift { name ← base, literal ← null, span ← span_mod.span_merge(lift_start, p.previous_span()) }
+
+        return variant ShapeProj { base ← base, member ← member, span ← span_mod.span_merge(lift_start, member.span) }
+    }
+
+    return variant ShapeLift { name ← base, literal ← null, span ← span_mod.span_merge(lift_start, base.span) }
+}
+
+fn parse_shape_atom(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.ShapeExpr ∪ none ⇥ storage.StorageError {
+    if tok_is_lparen(p.peek()) {
+        let span_mod.Span start ← p.current_span()
+        p.advance()
+        let ids.ExprId ∪ none ? ← invoke_expr_reader(p, mut state, parent, reader)
+        expect_rparen(p, "parenthesized shape expression")
+        let span_mod.Span full ← span_mod.span_merge(start, p.previous_span())
+        return variant ShapeLift { name ← null, literal ← null, span ← full }
+    }
+
+    let u64 ∪ none lit ← tok_integer_val(p.peek())
+
+    if lit ⊭ none {
+        let span_mod.Span sp ← p.current_span()
+        p.advance()
+        return variant ShapeLiteral { value ← lit, span ← sp }
+    }
+
+    let ast.Ident ∪ none base ← parse_ident_tok(p)
+
+    if base ⊨ none then return null
+
+    if state.bracketed_shape_context and ¬ state.tensor_shape_range_context and p.eat_dot() {
+        let ast.Ident ∪ none member ← parse_ident_tok(p)
+
+        if member ⊨ none then return variant ShapeVar { name ← base }
+
+        return variant ShapeProj { base ← base, member ← member, span ← span_mod.span_merge(base.span, member.span) }
+    }
+
+    return variant ShapeVar { name ← base }
+}
+
+fn parse_shape_product(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.ShapeExpr ∪ none ⇥ storage.StorageError {
+    let ast.ShapeExpr ∪ none left ← parse_shape_atom(p, mut state, parent, reader)
+
+    if left ⊨ none then return null
+
+    for ∞ while tok_is_slash(p.peek()) and ¬ p.budget_exhausted {
+        p.advance()
+        let u64 ∪ none divisor ← tok_integer_val(p.peek())
+
+        if divisor ⊨ none {
+            p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "shape division requires a natural constant operand")
+            return left
+        }
+
+        p.advance()
+    }
+
+    return left
+}
+
+fn parse_shape_additive(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.ShapeExpr ∪ none ⇥ storage.StorageError {
+    let ast.ShapeExpr ∪ none left ← parse_shape_product(p, mut state, parent, reader)
+
+    if left ⊨ none then return null
+
+    for ∞ while (tok_is_plus(p.peek()) or tok_is_minus(p.peek())) and ¬ p.budget_exhausted {
+        p.advance()
+        let ast.ShapeExpr ∪ none ? ← parse_shape_product(p, mut state, parent, reader)
+    }
+
+    return left
+}
+
+# Parse a shape/extent expression (`_`, `[...]`, `size ...`, literals, names, arithmetic, or delegated `(...)`).
+@ public
+fn parse_shape_expr(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.ShapeExpr ∪ none ⇥ storage.StorageError {
+    if ¬ p.enter_nested(diagnostic.TypeInvalid, p.current_span()) then return null
+
+    if looks_like_range_arg(p) {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "shape range requires tensor or list capacity context")
+        p.leave_nested()
+        return null
+    }
+
+    if p.check_word_pair("size", "magnitudo") {
+        let span_mod.Span start ← p.current_span()
+        p.advance()
+        let bool prev_bracket ← state.set_bracketed_context(false)
+        let ast.ShapeExpr ∪ none extent ← parse_shape_lift_extent(p, mut state, start, parent, reader)
+        state.set_bracketed_context(prev_bracket)
+        p.leave_nested()
+        return extent
+    }
+
+    if tok_is_underscore(p.peek()) {
+        let span_mod.Span sp ← p.current_span()
+        p.advance()
+        p.leave_nested()
+        return variant ShapeInfer { span ← sp }
+    }
+
+    if parser.token_is_lbracket(p.peek()) {
+        let span_mod.Span start ← p.current_span()
+        let list<ast.ShapeExpr> dims ← parse_shape_dimensions(p, mut state, parent, reader)
+        p.leave_nested()
+        return variant ShapeTuple { dims ← dims, span ← span_mod.span_merge(start, p.previous_span()) }
+    }
+
+    let ast.ShapeExpr ∪ none out ← parse_shape_additive(p, mut state, parent, reader)
+    p.leave_nested()
+    return out
+}
+
+# Public entry matching Rust `Parser::parse_shape`.
+@ public
+fn parse_shape(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.ShapeExpr ∪ none ⇥ storage.StorageError {
+    return parse_shape_expr(p, mut state, parent, reader)
+}
+
+# Convenience entry using D3's default expression reader.
+@ public
+fn parse_shape_default(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent) → ast.ShapeExpr ∪ none ⇥ storage.StorageError {
+    return parse_shape_expr(p, mut state, parent, default_expr_reader)
+}
+
+# =========================================================================
+# Parameterized bracket width validation (`signed[W]`, `float[E,M]`, etc.)
+# =========================================================================
+fn shape_literal_value(ast.ShapeExpr shape) → u64 ∪ none {
+    match shape {
+        case ShapeLiteral let value, ? then return value
+        default then return null
+    }
+}
+
+fn family_width_valid(string family, u64 lit) → bool {
+    switch family {
+        case "signed" then return syntax_types.validate_signed_bit_width(lit)
+        case "unsigned" then return syntax_types.validate_unsigned_bit_width(lit)
+        case "bits" then return syntax_types.validate_bits_width(lit)
+        case "words" then return syntax_types.validate_words_count(lit)
+        default then return syntax_types.validate_pages_count(lit)
+    }
+}
+
+fn validate_single_width(parser.Parser p, list<ast.ShapeExpr> dims, span_mod.Span full_span, string family) → ast.ShapeExpr ∪ none {
+    if dims.length() ≢ 1 {
+        p.record_error("E0357", diagnostic.TypeInvalid, full_span, "§[...] expects exactly 1 width argument, got §"(family, dims.length()))
+        return variant ShapeInfer { span ← full_span }
+    }
+
+    let ast.ShapeExpr width ← dims[0]
+    let u64 ∪ none lit ← shape_literal_value(width)
+
+    if lit ⊨ none then return width
+
+    if ¬ family_width_valid(family, lit) {
+        p.record_error("E0357", diagnostic.TypeInvalid, full_span, "invalid § width: §"(family, lit))
+    }
+
+    return width
+}
+
+fn parse_param_int(parser.Parser p, mut TypeParseState state, span_mod.Span head_span, bool is_signed, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let list<ast.ShapeExpr> dims ← parse_shape_dimensions(p, mut state, parent, reader)
+    let span_mod.Span full ← span_mod.span_merge(head_span, p.previous_span())
+    let string family ← when is_signed then "signed" else "unsigned"
+    let ast.ShapeExpr width ← validate_single_width(p, dims, full, family) ⁇ variant ShapeInfer { span ← full }
+    return variant ParamIntType { is_signed ← is_signed, width ← width }
+}
+
+fn parse_param_bits(parser.Parser p, mut TypeParseState state, span_mod.Span head_span, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let list<ast.ShapeExpr> dims ← parse_shape_dimensions(p, mut state, parent, reader)
+    let span_mod.Span full ← span_mod.span_merge(head_span, p.previous_span())
+    let ast.ShapeExpr width ← validate_single_width(p, dims, full, "bits") ⁇ variant ShapeInfer { span ← full }
+    return variant ParamBitsType { width ← width }
+}
+
+fn parse_param_words(parser.Parser p, mut TypeParseState state, span_mod.Span head_span, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let list<ast.ShapeExpr> dims ← parse_shape_dimensions(p, mut state, parent, reader)
+    let span_mod.Span full ← span_mod.span_merge(head_span, p.previous_span())
+    let ast.ShapeExpr count ← validate_single_width(p, dims, full, "words") ⁇ variant ShapeInfer { span ← full }
+    return variant ParamWordsType { count ← count }
+}
+
+fn parse_param_pages(parser.Parser p, mut TypeParseState state, span_mod.Span head_span, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let list<ast.ShapeExpr> dims ← parse_shape_dimensions(p, mut state, parent, reader)
+    let span_mod.Span full ← span_mod.span_merge(head_span, p.previous_span())
+    let ast.ShapeExpr count ← validate_single_width(p, dims, full, "pages") ⁇ variant ShapeInfer { span ← full }
+    return variant ParamPagesType { count ← count }
+}
+
+fn parse_param_float(parser.Parser p, mut TypeParseState state, span_mod.Span head_span, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let list<ast.ShapeExpr> dims ← parse_shape_dimensions(p, mut state, parent, reader)
+    let span_mod.Span full ← span_mod.span_merge(head_span, p.previous_span())
+
+    if dims.length() ≡ 2 {
+        let u64 ∪ none exp_v ← shape_literal_value(dims[0])
+        let u64 ∪ none mant_v ← shape_literal_value(dims[1])
+
+        if exp_v ⊭ none and mant_v ⊭ none and ¬ syntax_types.validate_float_format(1 ∷ u64, exp_v, mant_v) {
+            p.record_error("E0357", diagnostic.TypeInvalid, full, "invalid float format [§, §]"(exp_v, mant_v))
+        }
+
+        return variant ParamFloatType { sign ← null, exp ← dims[0], mant ← dims[1] }
+    }
+
+    if dims.length() ≡ 3 {
+        let u64 ∪ none s_v ← shape_literal_value(dims[0])
+        let u64 ∪ none exp_v ← shape_literal_value(dims[1])
+        let u64 ∪ none mant_v ← shape_literal_value(dims[2])
+
+        if s_v ⊭ none and exp_v ⊭ none and mant_v ⊭ none and ¬ syntax_types.validate_float_format(s_v, exp_v, mant_v) {
+            p.record_error("E0357", diagnostic.TypeInvalid, full, "invalid float format [§, §, §]"(s_v, exp_v, mant_v))
+        }
+
+        return variant ParamFloatType { sign ← dims[0], exp ← dims[1], mant ← dims[2] }
+    }
+
+    p.record_error("E0357", diagnostic.TypeInvalid, full, "float[...] expects 2 or 3 arguments, got §"(dims.length()))
+    let ast.ShapeExpr hole ← variant ShapeInfer { span ← full }
+    return variant ParamFloatType { sign ← null, exp ← hole, mant ← hole }
+}
+
+fn parse_param_decimal(parser.Parser p, mut TypeParseState state, span_mod.Span head_span, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let list<ast.ShapeExpr> dims ← parse_shape_dimensions(p, mut state, parent, reader)
+    let span_mod.Span full ← span_mod.span_merge(head_span, p.previous_span())
+
+    if dims.length() ≡ 1 {
+        let u64 ∪ none scale_v ← shape_literal_value(dims[0])
+
+        if scale_v ⊭ none and ¬ syntax_types.validate_decimal_format(64 ∷ u64, scale_v) {
+            p.record_error("E0357", diagnostic.TypeInvalid, full, "invalid decimal scale [§]"(scale_v))
+        }
+
+        return variant ParamDecimalType { width ← null, scale ← dims[0] }
+    }
+
+    if dims.length() ≡ 2 {
+        let u64 ∪ none width_v ← shape_literal_value(dims[0])
+        let u64 ∪ none scale_v ← shape_literal_value(dims[1])
+
+        if width_v ⊭ none and scale_v ⊭ none and ¬ syntax_types.validate_decimal_format(width_v, scale_v) {
+            p.record_error("E0357", diagnostic.TypeInvalid, full, "invalid decimal format [§, §]"(width_v, scale_v))
+        }
+
+        return variant ParamDecimalType { width ← dims[0], scale ← dims[1] }
+    }
+
+    p.record_error("E0357", diagnostic.TypeInvalid, full, "decimal[...] expects 1 or 2 arguments, got §"(dims.length()))
+    return variant ParamDecimalType { width ← null, scale ← variant ShapeInfer { span ← full } }
+}
+
+# =========================================================================
+# Generic, policy, tuple, record, and heap argument parsing
+# =========================================================================
+fn starts_via_generic_arg(parser.Parser p) → bool {
+    if ¬ p.check_word("via") then return false
+
+    let token.Token next ← p.peek_at(1)
+
+    if tok_is_comma(next) or tok_is_gt(next) or tok_is_lt(next) or tok_is_dot(next) {
+        return false
+    }
+
+    return ¬ tok_is_cup(next) and ¬ tok_is_cap(next) and ¬ tok_is_arrow(next) and ¬ tok_is_exit_arrow(next) and ¬ tok_is_question(next)
+}
+
+fn starts_named_size_arg(parser.Parser p) → bool {
+    if ¬ tok_is_ident_or_tag(p.peek()) or ¬ parser.token_is_colon(p.peek_at(1)) then return false
+
+    let token.Token val ← p.peek_at(2)
+
+    if p.token_is_word(val, "size") or p.token_is_word(val, "magnitudo") then return true
+
+    if tok_integer_val(val) ⊭ none or parser.token_is_lbracket(val) then return true
+
+    return tok_is_lparen(val)
+}
+
+fn parse_policy_generic_arg(parser.Parser p) → ast.GenericArg ∪ none {
+    let span_mod.Span via_span ← p.current_span()
+    p.advance()
+
+    if tok_is_underscore(p.peek()) {
+        let span_mod.Span hole ← p.current_span()
+        p.advance()
+        return variant ArgPolicyInfer { span ← span_mod.span_merge(via_span, hole) }
+    }
+
+    let ast.Ident ∪ none name ← parse_ident_tok(p)
+
+    if name ⊨ none then return null
+
+    return variant ArgPolicy { name ← name, span ← span_mod.span_merge(via_span, name.span) }
+}
+
+fn parse_named_size_arg(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    let ast.Ident ∪ none label ← parse_ident_tok(p)
+
+    if label ⊨ none then return null
+
+    p.advance()
+    let bool explicit_kw ← p.check_word_pair("size", "magnitudo")
+    let unsigned before_exprs ↤ state.delegated_exprs.length()
+    let ast.ShapeExpr ∪ none shape ← parse_shape_expr(p, mut state, parent, reader)
+
+    if shape ⊨ none then return null
+
+    let unsigned after_exprs ↤ state.delegated_exprs.length()
+    let ids.ExprId ∪ none delegated ← when after_exprs ≻ before_exprs then state.last_expr() else null
+    let span_mod.Span full ← span_mod.span_merge(label.span, p.previous_span())
+    state.record_size(NamedSize, label, explicit_kw, shape, delegated, full)
+    return variant ArgSize { shape ← shape }
+}
+
+fn parse_positional_size_arg(parser.Parser p, mut TypeParseState state, bool explicit_kw, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let unsigned before_exprs ↤ state.delegated_exprs.length()
+    let ast.ShapeExpr ∪ none shape ← parse_shape_expr(p, mut state, parent, reader)
+
+    if shape ⊨ none then return null
+
+    let unsigned after_exprs ↤ state.delegated_exprs.length()
+    let ids.ExprId ∪ none delegated ← when after_exprs ≻ before_exprs then state.last_expr() else null
+    let span_mod.Span full ← span_mod.span_merge(start, p.previous_span())
+    state.record_size(PositionalSize, null, explicit_kw, shape, delegated, full)
+    return variant ArgSize { shape ← shape }
+}
+
+# Parse one applied argument in generic-head position (`type`, `size`, named `label: size`, `via`, or range).
+@ public
+fn parse_type_argument(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    if starts_named_size_arg(p) then return parse_named_size_arg(p, mut state, parent, reader)
+
+    let u64 ∪ none lit ← tok_integer_val(p.peek())
+
+    if lit ⊭ none {
+        if tok_is_arith_op(p.peek_at(1)) then return parse_positional_size_arg(p, mut state, false, parent, reader)
+
+        let span_mod.Span sp ← p.current_span()
+        p.advance()
+        let ast.ShapeExpr shape ← variant ShapeLiteral { value ← lit, span ← sp }
+        state.record_size(PositionalSize, null, false, shape, null, sp)
+        return variant ArgSize { shape ← shape }
+    }
+
+    if parser.token_is_lbracket(p.peek()) or (tok_is_ident_or_tag(p.peek()) and tok_is_arith_op(p.peek_at(1))) or tok_is_lparen(p.peek()) {
+        return parse_positional_size_arg(p, mut state, false, parent, reader)
+    }
+
+    if p.check_word_pair("size", "magnitudo") then return parse_positional_size_arg(p, mut state, true, parent, reader)
+
+    if starts_via_generic_arg(p) then return parse_policy_generic_arg(p)
+
+    let ids.TypeSyntaxId ∪ none ty ← parse_type(p, mut state, parent, reader)
+
+    if ty ⊨ none then return null
+
+    return variant ArgType { ty ← ty }
+}
+
+# Parse one explicit argument for bounded-capacity heads (`list`, `queue`, `stack`, `string`, `ascii`).
+@ public
+fn parse_explicit_type_argument(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    if starts_named_size_arg(p) then return parse_named_size_arg(p, mut state, parent, reader)
+
+    let u64 ∪ none lit ← tok_integer_val(p.peek())
+
+    if lit ⊭ none {
+        if tok_is_arith_op(p.peek_at(1)) then return parse_positional_size_arg(p, mut state, false, parent, reader)
+
+        let span_mod.Span sp ← p.current_span()
+        p.advance()
+        let ids.TypeSyntaxId lit_ty ← alloc_named_type(p, synthetic_ident(p, "§"(lit), sp), [], sp, null, syntax_types.type_form_long())
+        return variant ArgType { ty ← lit_ty }
+    }
+
+    if parser.token_is_lbracket(p.peek()) {
+        let bool prev_bracket ← state.set_bracketed_context(true)
+        let ast.GenericArg ∪ none out ← parse_positional_size_arg(p, mut state, false, parent, reader)
+        state.set_bracketed_context(prev_bracket)
+        return out
+    }
+
+    if tok_is_ident_or_tag(p.peek()) and tok_is_arith_op(p.peek_at(1)) then return parse_positional_size_arg(p, mut state, false, parent, reader)
+
+    if p.check_word_pair("size", "magnitudo") then return parse_positional_size_arg(p, mut state, true, parent, reader)
+
+    if starts_via_generic_arg(p) then return parse_policy_generic_arg(p)
+
+    let ids.TypeSyntaxId ∪ none ty ← parse_type(p, mut state, parent, reader)
+
+    if ty ⊨ none then return null
+
+    return variant ArgType { ty ← ty }
+}
+
+fn parse_heap_type_argument(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    if p.check_word_pair("size", "magnitudo") then return parse_positional_size_arg(p, mut state, true, parent, reader)
+
+    if ¬ starts_via_generic_arg(p) {
+        let ids.TypeSyntaxId ∪ none ty ← parse_type(p, mut state, parent, reader)
+
+        if ty ⊨ none then return null
+
+        return variant ArgType { ty ← ty }
+    }
+
+    let span_mod.Span via_span ← p.current_span()
+    p.advance()
+    let string ∪ none dir ← p.ident_text(p.peek())
+
+    if dir ⊨ none or (dir ∉ ["asc", "desc", "ascendens", "descendens"]) {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "heap direction must be 'asc' or 'desc'")
+        return null
+    }
+
+    let ast.Ident ∪ none name ← parse_ident_tok(p)
+
+    if name ⊨ none then return null
+
+    return variant ArgPolicy { name ← name, span ← span_mod.span_merge(via_span, name.span) }
+}
+
+fn parse_tuple_type_argument(parser.Parser p, mut TypeParseState state, mut list<string> labels, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    mut ast.Ident ∪ none label ← null
+
+    if tok_is_ident_or_tag(p.peek()) and parser.token_is_colon(p.peek_at(1)) {
+        let ast.Ident ∪ none parsed_label ← parse_ident_tok(p)
+
+        if parsed_label ⊨ none then return null
+
+        let string label_text ← p.interner.resolve(parsed_label.name) ⁇ ""
+
+        if list_has_string(labels, label_text) {
+            p.record_error("E0357", diagnostic.Expected, parsed_label.span, "duplicate tuple element label '§'"(label_text))
+        }
+        else {
+            labels.append(label_text)
+        }
+
+        if parser.token_is_colon(p.peek()) {
+            p.advance()
+        }
+        else {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "expected ':' after tuple element label")
+        }
+
+        label ← parsed_label
+    }
+
+    let ids.TypeSyntaxId ∪ none ty ← parse_type(p, mut state, parent, reader)
+
+    if ty ⊨ none then return null
+
+    if label ⊨ none then return ty
+
+    let ast.TypeSyntaxNode node ← p.ast.type_syntax(ty)
+    return alloc_type_with_label(p, node.kind, span_mod.span_merge(label.span, node.span), node.mode, node.form, label)
+}
+
+# Parse the type-argument list inside `tuple<...>` after `<` has been consumed.
+@ public
+fn finish_tuple_type_args_list(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → list<ids.TypeSyntaxId> ⇥ storage.StorageError {
+    mut list<ids.TypeSyntaxId> args ← []
+    mut list<string> labels ← []
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ids.TypeSyntaxId ∪ none elem ← parse_tuple_type_argument(p, mut state, mut labels, parent, reader)
+
+        if elem ⊭ none {
+            args.append(elem)
+        }
+
+        if ¬ consume_list_separator(p, ">", diagnostic.UnterminatedTypeParams, "tuple type arguments") then break
+
+        if ¬ p.ensure_progress(before, "tuple_type_args") then break
+    }
+
+    expect_gt(p, "tuple type arguments")
+    return args
+}
+
+# Parse one labeled `record<label: T, ...>` element.
+@ public
+fn parse_record_type_argument(parser.Parser p, mut TypeParseState state, mut list<string> labels, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    if tok_is_star(p.peek()) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "record field-list hole '*' must be the sole argument")
+        p.advance()
+        return null
+    }
+
+    if ¬ tok_is_ident_or_tag(p.peek()) or ¬ parser.token_is_colon(p.peek_at(1)) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "record type argument requires 'label: Type'")
+        return null
+    }
+
+    let ast.Ident ∪ none label ← parse_ident_tok(p)
+
+    if label ⊨ none then return null
+
+    let string label_text ← p.interner.resolve(label.name) ⁇ ""
+
+    if list_has_string(labels, label_text) {
+        p.record_error("E0357", diagnostic.Expected, label.span, "duplicate record field label '§'"(label_text))
+    }
+    else {
+        labels.append(label_text)
+    }
+
+    p.advance()
+    let ids.TypeSyntaxId ∪ none ty ← parse_type(p, mut state, parent, reader)
+
+    if ty ⊨ none then return null
+
+    let ast.TypeSyntaxNode node ← p.ast.type_syntax(ty)
+    return alloc_type_with_label(p, node.kind, span_mod.span_merge(label.span, node.span), node.mode, node.form, label)
+}
+
+fn parse_bracketed_list_capacity_arg(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.GenericArg ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let bool prev_range ← state.set_range_context(true)
+    let bool prev_bracket ← state.set_bracketed_context(true)
+    let list<ast.ShapeExpr> dims ← parse_shape_dimensions(p, mut state, parent, reader)
+    state.set_bracketed_context(prev_bracket)
+    state.set_range_context(prev_range)
+
+    if dims.length() ≡ 1 {
+        let ast.ShapeExpr only_dim ← dims[0]
+
+        match only_dim {
+            case ShapeRange let range {
+                return variant ArgRange { range ← ast.RangeArg { lo ← range.lo, hi ← range.hi, kind ← range.kind, sized ← true, span ← range.span } }
+            }
+            default then pass
+        }
+    }
+
+    let ast.ShapeExpr tuple_shape ← variant ShapeTuple { dims ← dims, span ← span_mod.span_merge(start, p.previous_span()) }
+    state.record_size(PositionalSize, null, false, tuple_shape, null, span_mod.span_merge(start, p.previous_span()))
+    return variant ArgSize { shape ← tuple_shape }
+}
+
+fn parse_record_hole_or_empty_heap(parser.Parser p, ast.Ident name, bool is_single, string tag) → ast.TypeSyntaxKind ∪ none {
+    if is_single and tag ≡ "record" and tok_is_star(p.peek()) {
+        p.advance()
+
+        if ¬ tok_is_gt(p.peek()) {
+            p.record_error("E0357", diagnostic.Expected, p.current_span(), "record field-list hole '*' must be the sole argument")
+        }
+
+        expect_gt(p, "record field-list hole")
+        return variant FieldListHoleType
+    }
+
+    if tag ≡ "heap" and tok_is_gt(p.peek()) {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "heap<...> requires at least an element type")
+        expect_gt(p, "heap type arguments")
+        return variant NamedType { name ← name, args ← [] }
+    }
+
+    return null
+}
+
+fn parse_named_type_params(parser.Parser p, mut TypeParseState state, ast.Ident name, list<ast.Ident> path, syntax_types.SyntaxBuiltinTypeHead ∪ none head, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let bool is_single ← path.length() ≡ 1
+    let string tag ← when head ⊭ none then syntax_types.builtin_type_head_tag(head) else ""
+    let ast.TypeSyntaxKind ∪ none special ← parse_record_hole_or_empty_heap(p, name, is_single, tag)
+
+    if special ⊭ none then return special
+
+    mut list<ast.GenericArg> args ← []
+    mut list<string> labels ← []
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.GenericArg ∪ none arg ← parse_one_named_type_arg(p, mut state, is_single, tag, args.length() ≻ 0, mut labels, parent, reader)
+
+        if arg ⊭ none {
+            args.append(arg)
+        }
+
+        if ¬ consume_list_separator(p, ">", diagnostic.UnterminatedTypeParams, "type arguments") then break
+
+        if ¬ p.ensure_progress(before, "type_parameters") then break
+    }
+
+    expect_gt(p, "type arguments")
+
+    if tag ≡ "tuple" and args.length() ≻ MAX_TUPLE_ARITY {
+        p.record_error("E0357", diagnostic.TypeInvalid, name.span, "tuple arity § exceeds maximum 16"(args.length()))
+    }
+
+    if is_single then return variant NamedType { name ← name, args ← args }
+
+    return variant QualifiedType { segments ← path, args ← args }
+}
+
+fn parse_list_special_arg(parser.Parser p, mut TypeParseState state, bool has_prior, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    if looks_like_sized_range_arg(p) {
+        p.advance()
+        let ast.RangeArg ∪ none range ← parse_range_arg(p, mut state, parent, reader)
+
+        if range ⊨ none then return null
+
+        return variant ArgRange { range ← ast.RangeArg { lo ← range.lo, hi ← range.hi, kind ← range.kind, sized ← true, span ← range.span } }
+    }
+
+    if has_prior and parser.token_is_lbracket(p.peek()) then return parse_bracketed_list_capacity_arg(p, mut state, parent, reader)
+
+    return null
+}
+
+fn parse_single_head_type_arg(parser.Parser p, mut TypeParseState state, string tag, bool has_prior, mut list<string> labels, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    if tag ≡ "list" {
+        let ast.GenericArg ∪ none list_arg ← parse_list_special_arg(p, mut state, has_prior, parent, reader)
+
+        if list_arg ⊭ none then return list_arg
+    }
+
+    if tag ∉ ["tuple", "record"] and looks_like_range_arg(p) {
+        let ast.RangeArg ∪ none range ← parse_range_arg(p, mut state, parent, reader)
+
+        if range ⊨ none then return null
+
+        return variant ArgRange { range ← range }
+    }
+
+    if tag ≡ "record" {
+        let ids.TypeSyntaxId ∪ none elem ← parse_record_type_argument(p, mut state, mut labels, parent, reader)
+
+        if elem ⊨ none then return null
+
+        return variant ArgType { ty ← elem }
+    }
+
+    if tag ≡ "heap" then return parse_heap_type_argument(p, mut state, parent, reader)
+
+    if tag ∈ ["list", "queue", "stack", "text", "ascii"] then return parse_explicit_type_argument(p, mut state, parent, reader)
+
+    return null
+}
+
+fn parse_one_named_type_arg(parser.Parser p, mut TypeParseState state, bool is_single, string tag, bool has_prior, mut list<string> labels, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.GenericArg ∪ none ⇥ storage.StorageError {
+    if tag ≡ "tuple" {
+        let ids.TypeSyntaxId ∪ none elem ← parse_tuple_type_argument(p, mut state, mut labels, parent, reader)
+
+        if elem ⊨ none then return null
+
+        return variant ArgType { ty ← elem }
+    }
+
+    if is_single {
+        let ast.GenericArg ∪ none specialized ← parse_single_head_type_arg(p, mut state, tag, has_prior, mut labels, parent, reader)
+
+        if specialized ⊭ none then return specialized
+    }
+
+    return parse_type_argument(p, mut state, parent, reader)
+}
+
+fn parse_atomic_angle_args(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let ids.TypeSyntaxId ∪ none elem ← parse_type(p, mut state, parent, reader)
+
+    if eat_comma(p) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "atomic<T> accepts only one element type")
+    }
+
+    expect_gt(p, "atomic type arguments")
+    let ids.TypeSyntaxId safe_elem ← when elem ⊭ none then elem else alloc_type(p, variant InferType, p.current_span(), null, syntax_types.type_form_long())
+    return variant AtomicType { elem ← safe_elem }
+}
+
+fn parse_promise_angle_args(parser.Parser p, mut TypeParseState state, ast.Ident name, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let ids.TypeSyntaxId ∪ none ok_ty ← parse_type(p, mut state, parent, reader)
+    let ids.TypeSyntaxId safe_ok ← when ok_ty ⊭ none then ok_ty else alloc_type(p, variant InferType, p.current_span(), null, syntax_types.type_form_long())
+
+    if eat_exit_arrow(p) {
+        let ids.TypeSyntaxId ∪ none err_ty ← parse_type(p, mut state, parent, reader)
+        let ids.TypeSyntaxId safe_err ← when err_ty ⊭ none then err_ty else alloc_type(p, variant InferType, p.current_span(), null, syntax_types.type_form_long())
+        expect_gt(p, "async type arguments")
+        return variant PromiseFailableType { ok ← safe_ok, err ← safe_err }
+    }
+
+    if eat_comma(p) {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "async error alternate must use '⇥', not ','")
+    }
+
+    expect_gt(p, "async type arguments")
+    return variant NamedType { name ← name, args ← [variant ArgType { ty ← safe_ok }] }
+}
+
+fn parse_angle_type_args(parser.Parser p, mut TypeParseState state, ast.Ident name, list<ast.Ident> path, string name_str, syntax_types.SyntaxBuiltinTypeHead ∪ none head_kind, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let syntax_types.SyntaxBuiltinTypeHead ∪ none head ← when path.length() ≡ 1 then head_kind else syntax_types.builtin_type_head_from_canonical(name_str)
+    let string tag ← when head ⊭ none then syntax_types.builtin_type_head_tag(head) else ""
+
+    if tag ≡ "atomic" then return parse_atomic_angle_args(p, mut state, parent, reader)
+
+    if tag ≡ "promise" then return parse_promise_angle_args(p, mut state, name, parent, reader)
+
+    if tag ∈ ["tensor", "sparse", "matrix", "vector"] then return parse_shaped_family_angle_args(p, mut state, tag, parent, reader)
+
+    return parse_named_type_params(p, mut state, name, path, head, parent, reader)
+}
+
+fn parse_shaped_family_angle_args(parser.Parser p, mut TypeParseState state, string tag, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    let ids.TypeSyntaxId ∪ none elem ← parse_type(p, mut state, parent, reader)
+    let ids.TypeSyntaxId safe_elem ← when elem ⊭ none then elem else alloc_type(p, variant InferType, p.current_span(), null, syntax_types.type_form_long())
+
+    if ¬ eat_comma(p) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "§<T, shape> expects ',' before shape"(tag))
+    }
+
+    let bool prev_range ← state.set_range_context(tag ≡ "tensor")
+    let bool prev_bracket ← state.set_bracketed_context(true)
+    let ast.ShapeExpr ∪ none parsed_shape ← parse_shape_expr(p, mut state, parent, reader)
+    state.set_bracketed_context(prev_bracket)
+    state.set_range_context(prev_range)
+    expect_gt(p, "§ type arguments"(tag))
+    let ast.ShapeExpr shape ← when parsed_shape ⊭ none then parsed_shape else variant ShapeInfer { span ← p.current_span() }
+
+    if tag ≡ "tensor" then return variant TensorType { elem ← safe_elem, shape ← shape }
+
+    if tag ≡ "sparse" then return variant SparseType { elem ← safe_elem, shape ← shape }
+
+    if tag ≡ "matrix" then return variant MatrixType { elem ← safe_elem, shape ← shape }
+
+    return variant VectorType { elem ← safe_elem, shape ← shape }
+}
+
+# =========================================================================
+# Width-sugar heads and retired-spelling recovery
+# =========================================================================
+fn reject_sugar_angle(parser.Parser p, string family) → bool {
+    if ¬ tok_is_lt(p.peek()) then return false
+
+    p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "width sugar '§' does not accept '<...>' arguments"(family))
+    return true
+}
+
+fn parse_sugar_head_kind(parser.Parser p, mut TypeParseState state, ast.Ident name, string name_str, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ∪ none ⇥ storage.StorageError {
+    let string ∪ none list_w ← syntax_types.lista_sugar_width_marker(name_str)
+
+    if list_w ⊭ none {
+        reject_sugar_angle(p, "list")
+
+        if parser.token_is_lbracket(p.peek()) {
+            p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "list width sugar does not accept bracket capacity")
+        }
+
+        let ids.TypeSyntaxId elem ← width_element_type_expr(p, list_w, name.span, parent)
+        return variant NamedType { name ← synthetic_ident(p, "lista", name.span), args ← [variant ArgType { ty ← elem }] }
+    }
+
+    let string ∪ none complex_w ← syntax_types.complex_sugar_width_marker(name_str)
+
+    if complex_w ⊭ none {
+        reject_sugar_angle(p, "complex")
+
+        if parser.token_is_lbracket(p.peek()) {
+            p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "complex width sugar does not accept brackets")
+        }
+
+        let ids.TypeSyntaxId elem ← width_element_type_expr(p, complex_w, name.span, parent)
+        return variant NamedType { name ← synthetic_ident(p, "complexus", name.span), args ← [variant ArgType { ty ← elem }] }
+    }
+
+    return parse_shaped_sugar_head(p, mut state, name, name_str, parent, reader)
+}
+
+fn parse_shaped_sugar_head(parser.Parser p, mut TypeParseState state, ast.Ident name, string name_str, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ∪ none ⇥ storage.StorageError {
+    let string ∪ none tensor_w ← syntax_types.tensor_sugar_width_marker(name_str)
+
+    if tensor_w ⊭ none {
+        reject_sugar_angle(p, "tensor")
+        let ids.TypeSyntaxId elem ← width_element_type_expr(p, tensor_w, name.span, parent)
+        let ast.ShapeExpr shape ← parse_optional_sugar_shape(p, mut state, true, name.span, parent, reader)
+        return variant TensorType { elem ← elem, shape ← shape }
+    }
+
+    let string ∪ none vec_w ← syntax_types.vector_sugar_width_marker(name_str)
+
+    if vec_w ⊭ none {
+        reject_sugar_angle(p, "vector")
+        let ids.TypeSyntaxId elem ← width_element_type_expr(p, vec_w, name.span, parent)
+        let ast.ShapeExpr shape ← parse_optional_sugar_shape(p, mut state, false, name.span, parent, reader)
+        return variant VectorType { elem ← elem, shape ← shape }
+    }
+
+    let string ∪ none mat_w ← syntax_types.matrix_sugar_width_marker(name_str)
+
+    if mat_w ⊭ none {
+        reject_sugar_angle(p, "matrix")
+        let ids.TypeSyntaxId elem ← width_element_type_expr(p, mat_w, name.span, parent)
+
+        if ¬ parser.token_is_lbracket(p.peek()) {
+            p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "matrix width sugar requires an explicit bracket shape")
+            return variant MatrixType { elem ← elem, shape ← variant ShapeInfer { span ← name.span } }
+        }
+
+        let ast.ShapeExpr shape ← parse_optional_sugar_shape(p, mut state, false, name.span, parent, reader)
+        return variant MatrixType { elem ← elem, shape ← shape }
+    }
+
+    let string ∪ none sparse_w ← syntax_types.sparsa_sugar_width_marker(name_str)
+
+    if sparse_w ⊭ none {
+        reject_sugar_angle(p, "sparse")
+        let ids.TypeSyntaxId elem ← width_element_type_expr(p, sparse_w, name.span, parent)
+        let ast.ShapeExpr shape ← parse_optional_sugar_shape(p, mut state, false, name.span, parent, reader)
+        return variant SparseType { elem ← elem, shape ← shape }
+    }
+
+    return null
+}
+
+fn parse_optional_sugar_shape(parser.Parser p, mut TypeParseState state, bool allow_range, span_mod.Span fallback_span, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.ShapeExpr ⇥ storage.StorageError {
+    if ¬ parser.token_is_lbracket(p.peek()) then return variant ShapeInfer { span ← fallback_span }
+
+    let bool prev_range ← state.set_range_context(allow_range)
+    let bool prev_bracket ← state.set_bracketed_context(true)
+    let ast.ShapeExpr ∪ none parsed ← parse_shape_expr(p, mut state, parent, reader)
+    state.set_bracketed_context(prev_bracket)
+    state.set_range_context(prev_range)
+    return when parsed ⊭ none then parsed else variant ShapeInfer { span ← fallback_span }
+}
+
+fn consume_retired_angle_args(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → list<ast.GenericArg> ⇥ storage.StorageError {
+    mut list<ast.GenericArg> args ← []
+    eat_lt(p)
+
+    if tok_is_gt(p.peek()) {
+        eat_gt(p)
+        return args
+    }
+
+    for ∞ while ¬ p.is_at_end() and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ast.GenericArg ∪ none arg ← parse_type_argument(p, mut state, parent, reader)
+
+        if arg ⊭ none {
+            args.append(arg)
+        }
+
+        if ¬ eat_comma(p) or tok_is_gt(p.peek()) then break
+
+        if ¬ p.ensure_progress(before, "retired_angle_args") then break
+    }
+
+    expect_gt(p, "retired angle type arguments")
+    return args
+}
+
+# =========================================================================
+# Function types: `(A, B) [capture|pure|readonly|static] → C [⇥ E]`
+# =========================================================================
+class FuncTypeModifiers {
+    let bool is_capturing
+    let bool is_pure
+    let bool is_readonly
+    let bool is_static
+}
+
+fn parse_func_type_modifiers(parser.Parser p) → FuncTypeModifiers {
+    mut bool is_capturing ← false
+    mut bool is_pure ← false
+    mut bool is_readonly ← false
+    mut bool is_static ← false
+
+    for ∞ while ¬ p.is_at_end() {
+        if p.eat_word_pair("capture", "captura") {
+            is_capturing ← true
+        }
+        elif p.eat_word_pair("pure", "purus") {
+            is_pure ← true
+        }
+        elif p.eat_word_pair("readonly", "immutata") {
+            is_readonly ← true
+        }
+        elif p.eat_word_pair("static", "generis") {
+            is_static ← true
+        }
+        elif p.eat_word_pair("arena", "arena") {
+            p.record_error("E1968", diagnostic.TypeInvalid, p.previous_span(), "'arena' is not permitted on function types")
+        }
+        else {
+            break
+        }
+    }
+
+    return FuncTypeModifiers { is_capturing ← is_capturing, is_pure ← is_pure, is_readonly ← is_readonly, is_static ← is_static }
+}
+
+fn parse_func_type(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ∪ none ⇥ storage.StorageError {
+    if ¬ p.eat_lparen() {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected '(' to start function type")
+        return null
+    }
+
+    mut list<ids.TypeSyntaxId> params ← []
+
+    for ∞ while ¬ p.is_at_end() and ¬ tok_is_rparen(p.peek()) and ¬ p.budget_exhausted {
+        let unsigned before ← p.pos
+        let ids.TypeSyntaxId ∪ none param_ty ← parse_type(p, mut state, parent, reader)
+
+        if param_ty ⊭ none {
+            params.append(param_ty)
+        }
+
+        if ¬ consume_list_separator(p, ")", diagnostic.UnterminatedGroup, "function type parameters") then break
+
+        if ¬ p.ensure_progress(before, "func_type_params") then break
+    }
+
+    expect_rparen(p, "function type parameters")
+    let FuncTypeModifiers mods ← parse_func_type_modifiers(p)
+
+    if ¬ eat_arrow(p) {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected '→' in function type")
+    }
+
+    let ids.TypeSyntaxId ∪ none ret_ty ← parse_type(p, mut state, parent, reader)
+    let ids.TypeSyntaxId safe_ret ← when ret_ty ⊭ none then ret_ty else alloc_type(p, variant InferType, p.current_span(), null, syntax_types.type_form_long())
+    mut ids.TypeSyntaxId ∪ none err_ty ← null
+
+    if eat_exit_arrow(p) {
+        err_ty ← parse_type(p, mut state, parent, reader)
+    }
+
+    return variant FuncType { params ← params, is_capturing ← mods.is_capturing, is_pure ← mods.is_pure, is_readonly ← mods.is_readonly, is_static ← mods.is_static, ret ← safe_ret, err ← err_ty }
+}
+
+# =========================================================================
+# Type head, atom, intersection, and union parsing
+# =========================================================================
+fn parse_type_mode(parser.Parser p) → ast.TypeMode ∪ none {
+    if p.eat_word_pair("ref", "de") then return ModeRef
+
+    if p.eat_word_pair("mut", "varia") then return ModeMut
+
+    if p.eat_word_pair("own", "own") then return ModeOwn
+
+    if p.eat_word_pair("copy", "copy") then return ModeCopy
+
+    return null
+}
+
+fn parse_field_layout_clause(parser.Parser p) → ast.FieldLayout {
+    if ¬ p.eat_word_pair("via", "via") {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected 'via compact' or 'via masked' for field layout")
+        return LayoutCompact
+    }
+
+    let ast.Ident ∪ none layout_name ← parse_ident_tok(p)
+
+    if layout_name ⊨ none then return LayoutCompact
+
+    let string text ← p.interner.resolve(layout_name.name) ⁇ ""
+
+    if text ≡ "masked" then return LayoutMasked
+
+    if text ≢ "compact" {
+        p.record_error("E0357", diagnostic.TypeInvalid, layout_name.span, "invalid field layout '§'"(text))
+    }
+
+    return LayoutCompact
+}
+
+fn parse_field_type(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    p.advance()
+    eat_lt(p)
+    let ast.Ident ∪ none domain ← parse_ident_tok(p)
+    let ast.Ident safe_domain ← when domain ⊭ none then domain else synthetic_ident(p, "_", p.current_span())
+
+    if ¬ eat_comma(p) {
+        p.record_error("E0357", diagnostic.Expected, p.current_span(), "field<Domain, Element> expects ',' after domain")
+    }
+
+    let ids.TypeSyntaxId ∪ none elem ← parse_type(p, mut state, parent, reader)
+    let ids.TypeSyntaxId safe_elem ← when elem ⊭ none then elem else alloc_type(p, variant InferType, p.current_span(), null, syntax_types.type_form_long())
+    let bool explicit_layout ← eat_comma(p)
+    let ast.FieldLayout layout ← when explicit_layout then parse_field_layout_clause(p) else LayoutCompact
+    expect_gt(p, "field type arguments")
+    return variant FieldType { domain_head ← safe_domain, element ← safe_elem, layout ← layout, explicit_layout ← explicit_layout }
+}
+
+fn parse_point_type(parser.Parser p) → ast.TypeSyntaxKind {
+    p.advance()
+    eat_lt(p)
+    let ast.Ident ∪ none domain ← parse_ident_tok(p)
+    let ast.Ident safe_domain ← when domain ⊭ none then domain else synthetic_ident(p, "_", p.current_span())
+    expect_gt(p, "point type arguments")
+    return variant PointType { domain_head ← safe_domain }
+}
+
+fn parse_stream_type(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ⇥ storage.StorageError {
+    p.advance()
+    eat_lt(p)
+    let ids.TypeSyntaxId ∪ none item ← parse_type(p, mut state, parent, reader)
+    let ids.TypeSyntaxId safe_item ← when item ⊭ none then item else alloc_type(p, variant InferType, p.current_span(), null, syntax_types.type_form_long())
+    mut ids.TypeSyntaxId ∪ none err ← null
+
+    if eat_exit_arrow(p) {
+        err ← parse_type(p, mut state, parent, reader)
+    }
+
+    expect_gt(p, "stream type arguments")
+    return variant AsyncCursorType { item ← safe_item, err ← err }
+}
+
+fn parse_type_head_segments(parser.Parser p) → list<ast.Ident> ∪ none {
+    let token.Token first_tok ← p.peek()
+    let symbol.SymbolId ∪ none first_sym ← tok_ident_sym(first_tok)
+
+    if first_sym ⊨ none {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "expected type name")
+        return null
+    }
+
+    let string first_word ← p.interner.resolve(first_sym) ⁇ ""
+
+    if first_word ∈ ["null", "nulla"] {
+        p.advance()
+        p.record_error("E0357", diagnostic.TypeInvalid, span_of_tok(first_tok), "null value is not valid in type position; use 'none'")
+        return null
+    }
+
+    let ast.Ident head ← ast.ident_new(first_sym, span_of_tok(first_tok))
+    p.advance()
+
+    if tok_is_lt(p.peek()) {
+        let string ∪ none retired_target ← syntax_types.retired_carrier_type_target(first_word)
+
+        if retired_target ⊭ none {
+            p.record_error("E0357", diagnostic.TypeInvalid, head.span, "carrier type '§' is retired; use '§'"(first_word, retired_target))
+        }
+    }
+
+    mut list<ast.Ident> segments ← [head]
+
+    for ∞ while p.eat_dot() and ¬ p.budget_exhausted {
+        let ast.Ident ∪ none seg ← parse_ident_tok(p)
+
+        if seg ⊨ none then break
+
+        segments.append(seg)
+    }
+
+    return segments
+}
+
+fn bracket_form_level(string head_tag) → ast.TypeFormLevel {
+    if head_tag ∈ ["signed", "unsigned"] then return syntax_types.type_form_param_int()
+
+    if head_tag ≡ "words" then return syntax_types.type_form_words_long()
+
+    return syntax_types.type_form_long()
+}
+
+fn parse_bracket_family_kind(parser.Parser p, mut TypeParseState state, span_mod.Span head_span, string head_tag, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ast.TypeSyntaxKind ∪ none ⇥ storage.StorageError {
+    if head_tag ≡ "signed" then return parse_param_int(p, mut state, head_span, true, parent, reader)
+
+    if head_tag ≡ "unsigned" then return parse_param_int(p, mut state, head_span, false, parent, reader)
+
+    if head_tag ≡ "float" then return parse_param_float(p, mut state, head_span, parent, reader)
+
+    if head_tag ≡ "bits" then return parse_param_bits(p, mut state, head_span, parent, reader)
+
+    if head_tag ≡ "decimal" then return parse_param_decimal(p, mut state, head_span, parent, reader)
+
+    if head_tag ≡ "words" then return parse_param_words(p, mut state, head_span, parent, reader)
+
+    if head_tag ≡ "pages" then return parse_param_pages(p, mut state, head_span, parent, reader)
+
+    return null
+}
+
+fn parse_type_atom(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+    let ast.TypeMode ∪ none mode ← parse_type_mode(p)
+
+    if tok_is_lparen(p.peek()) {
+        let ast.TypeSyntaxKind ∪ none fn_kind ← parse_func_type(p, mut state, parent, reader)
+
+        if fn_kind ⊨ none then return null
+
+        return alloc_type(p, fn_kind, span_mod.span_merge(start, p.previous_span()), mode, syntax_types.type_form_long())
+    }
+
+    if tok_is_underscore(p.peek()) {
+        p.advance()
+        return alloc_type(p, variant InferType, span_mod.span_merge(start, p.previous_span()), mode, syntax_types.type_form_long())
+    }
+
+    if tok_is_cup(p.peek()) {
+        let span_mod.Span cup_span ← p.current_span()
+        p.advance()
+
+        if tok_is_cup(p.peek()) {
+            p.record_error("E0357", diagnostic.TypeInvalid, cup_span, "unexpected '∪' after union hole")
+            return null
+        }
+
+        return alloc_type(p, variant UnionHoleType, span_mod.span_merge(start, p.previous_span()), mode, syntax_types.type_form_long())
+    }
+
+    if p.check_word_pair("field", "ager") and tok_is_lt(p.peek_at(1)) {
+        let ast.TypeSyntaxKind kind ← parse_field_type(p, mut state, parent, reader)
+        return alloc_type(p, kind, span_mod.span_merge(start, p.previous_span()), mode, syntax_types.type_form_long())
+    }
+
+    if p.check_word_pair("point", "punctum") and tok_is_lt(p.peek_at(1)) {
+        let ast.TypeSyntaxKind kind ← parse_point_type(p)
+        return alloc_type(p, kind, span_mod.span_merge(start, p.previous_span()), mode, syntax_types.type_form_long())
+    }
+
+    if p.check_word_pair("stream", "flumen") and tok_is_lt(p.peek_at(1)) {
+        let ast.TypeSyntaxKind kind ← parse_stream_type(p, mut state, parent, reader)
+        return alloc_type(p, kind, span_mod.span_merge(start, p.previous_span()), mode, syntax_types.type_form_long())
+    }
+
+    return parse_named_atom_tail(p, mut state, start, mode, parent, reader)
+}
+
+fn diagnose_single_head_warnings(parser.Parser p, ast.Ident name, string name_str) → ast.TypeFormLevel {
+    if syntax_types.is_retired_int_type_word(name_str) {
+        p.record_error("E1980", diagnostic.TypeInvalid, name.span, "integer type '§' is retired; use 'signed' or 'unsigned'"(name_str))
+    }
+
+    if syntax_types.is_removed_decimal_marker(name_str) {
+        p.record_error("E0357", diagnostic.TypeInvalid, name.span, "decimal marker 'd32' has been removed; use 'd64'")
+        return syntax_types.type_form_short()
+    }
+
+    if syntax_types.is_out_of_range_int_width(name_str) {
+        p.record_error("E0357", diagnostic.TypeInvalid, name.span, "integer width shorthand '§' is out of range"(name_str))
+        return syntax_types.type_form_short()
+    }
+
+    return syntax_types.type_form_long()
+}
+
+fn record_head_if_present(mut TypeParseState state, ids.TypeSyntaxId id, syntax_types.SyntaxBuiltinTypeHead ∪ none head_kind) → ids.TypeSyntaxId {
+    if head_kind ⊭ none {
+        state.record_head(id, head_kind)
+    }
+
+    return id
+}
+
+fn parse_bracket_head_tail(parser.Parser p, mut TypeParseState state, span_mod.Span start, ast.Ident name, string head_tag, syntax_types.SyntaxBuiltinTypeHead ∪ none head_kind, ast.TypeMode ∪ none mode, ast.TypeFormLevel form, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    if head_tag ∈ ["signed", "unsigned", "float", "bits", "decimal", "words", "pages"] {
+        let ast.TypeSyntaxKind ∪ none bracket_kind ← parse_bracket_family_kind(p, mut state, name.span, head_tag, parent, reader)
+
+        if bracket_kind ⊨ none then return null
+
+        let ids.TypeSyntaxId b_id ← alloc_type(p, bracket_kind, span_mod.span_merge(start, p.previous_span()), mode, bracket_form_level(head_tag))
+        return record_head_if_present(mut state, b_id, head_kind)
+    }
+
+    if head_tag ∈ ["text", "ascii"] {
+        let bool prev_bracket ← state.set_bracketed_context(true)
+        let list<ast.ShapeExpr> dims ← parse_shape_dimensions(p, mut state, parent, reader)
+        state.set_bracketed_context(prev_bracket)
+        let ast.ShapeExpr tuple_shape ← variant ShapeTuple { dims ← dims, span ← span_mod.span_merge(name.span, p.previous_span()) }
+        let ids.TypeSyntaxId t_id ← alloc_named_type(p, name, [variant ArgSize { shape ← tuple_shape }], span_mod.span_merge(start, p.previous_span()), mode, form)
+        return record_head_if_present(mut state, t_id, head_kind)
+    }
+
+    return null
+}
+
+fn parse_retired_angle_tail(parser.Parser p, mut TypeParseState state, span_mod.Span start, ast.Ident name, string name_str, string head_tag, syntax_types.SyntaxBuiltinTypeHead ∪ none head_kind, ast.TypeMode ∪ none mode, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    if head_tag ∈ ["words", "pages"] {
+        let list<ast.GenericArg> ? ← consume_retired_angle_args(p, mut state, parent, reader)
+        p.record_error("E0357", diagnostic.TypeInvalid, span_mod.span_merge(name.span, p.previous_span()), "retired syntax '§<...>'; use '§[N]'"(name_str, name_str))
+        let ast.TypeFormLevel rform ← when head_tag ≡ "words" then syntax_types.type_form_words_long() else syntax_types.type_form_long()
+        let ids.TypeSyntaxId r_id ← alloc_named_type(p, name, [], span_mod.span_merge(start, p.previous_span()), mode, rform)
+        return record_head_if_present(mut state, r_id, head_kind)
+    }
+
+    if head_tag ∈ ["integer", "float", "signed", "unsigned"] {
+        let list<ast.GenericArg> ? ← consume_retired_angle_args(p, mut state, parent, reader)
+        p.record_error("E0357", diagnostic.TypeInvalid, span_mod.span_merge(name.span, p.previous_span()), "numeric wrapper '§<...>' is retired; use bare width marker"(name_str))
+        let ids.TypeSyntaxId w_id ← alloc_named_type(p, name, [], span_mod.span_merge(start, p.previous_span()), mode, syntax_types.type_form_long())
+        return record_head_if_present(mut state, w_id, head_kind)
+    }
+
+    return null
+}
+
+fn parse_angle_app_tail(parser.Parser p, mut TypeParseState state, span_mod.Span start, ast.Ident name, list<ast.Ident> path, string name_str, syntax_types.SyntaxBuiltinTypeHead ∪ none head_kind, ast.TypeMode ∪ none mode, ast.TypeFormLevel form, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ⇥ storage.StorageError {
+    let ast.TypeSyntaxKind kind ← parse_angle_type_args(p, mut state, name, path, name_str, head_kind, parent, reader)
+    mut ast.TypeFormLevel final_form ← copy form
+
+    match kind {
+        case NamedType let ?, applied_args {
+            final_form ← compute_policy_form(p, head_kind, applied_args, form)
+        }
+        default then pass
+    }
+
+    let ids.TypeSyntaxId app_id ← alloc_type(p, kind, span_mod.span_merge(start, p.previous_span()), mode, final_form)
+    return record_head_if_present(mut state, app_id, head_kind)
+}
+
+fn finish_single_head_suffix(parser.Parser p, mut TypeParseState state, span_mod.Span start, ast.Ident name, string name_str, string head_tag, syntax_types.SyntaxBuiltinTypeHead ∪ none head_kind, ast.TypeMode ∪ none mode, ast.TypeFormLevel form, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let ast.TypeSyntaxKind ∪ none sugar_kind ← parse_sugar_head_kind(p, mut state, name, name_str, parent, reader)
+
+    if sugar_kind ⊭ none then return alloc_type(p, sugar_kind, span_mod.span_merge(start, p.previous_span()), mode, syntax_types.type_form_short())
+
+    if parser.token_is_lbracket(p.peek()) then return parse_bracket_head_tail(p, mut state, start, name, head_tag, head_kind, mode, form, parent, reader)
+
+    if tok_is_lt(p.peek()) then return parse_retired_angle_tail(p, mut state, start, name, name_str, head_tag, head_kind, mode, parent, reader)
+
+    return null
+}
+
+fn parse_named_atom_tail(parser.Parser p, mut TypeParseState state, span_mod.Span start, ast.TypeMode ∪ none mode, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let list<ast.Ident> ∪ none path ← parse_type_head_segments(p)
+
+    if path ⊨ none then return null
+
+    let signed last_idx ← path.length() - 1
+    let ast.Ident name ← path[last_idx]
+    let string name_str ← p.interner.resolve(name.name) ⁇ ""
+    let bool is_single ← path.length() ≡ 1
+    let syntax_types.SyntaxBuiltinTypeHead ∪ none head_kind ← when is_single then syntax_types.builtin_type_head_from_name(name_str) else null
+    let ast.TypeFormLevel form ← when is_single then diagnose_single_head_warnings(p, name, name_str) else syntax_types.type_form_long()
+    let string head_tag ← when head_kind ⊭ none then syntax_types.builtin_type_head_tag(head_kind) else ""
+
+    if is_single {
+        let ids.TypeSyntaxId ∪ none special ← finish_single_head_suffix(p, mut state, start, name, name_str, head_tag, head_kind, mode, form, parent, reader)
+
+        if special ⊭ none then return special
+    }
+
+    if eat_lt(p) then return parse_angle_app_tail(p, mut state, start, name, path, name_str, head_kind, mode, form, parent, reader)
+
+    if is_single {
+        let ast.TypeFormLevel leaf_form ← when syntax_types.is_standalone_width_name(name_str) then syntax_types.type_form_short() else form
+        let ids.TypeSyntaxId leaf_id ← alloc_named_type(p, name, [], span_mod.span_merge(start, p.previous_span()), mode, leaf_form)
+        return record_head_if_present(mut state, leaf_id, head_kind)
+    }
+
+    return alloc_type(p, variant QualifiedType { segments ← path, args ← [] }, span_mod.span_merge(start, p.previous_span()), mode, form)
+}
+
+fn flatten_member(parser.Parser p, ids.TypeSyntaxId member, bool is_union, mut list<ids.TypeSyntaxId> out) → void ⇥ storage.StorageError {
+    let ast.TypeSyntaxNode node ← p.ast.type_syntax(member)
+
+    if ¬ syntax_types.type_node_can_flatten(node) {
+        out.append(member)
+        return
+    }
+
+    match node.kind {
+        case UnionType let nested {
+            if is_union {
+                for from nested let item {
+                    flatten_member(p, item, true, mut out)
+                }
+
+                return
+            }
+        }
+        case IntersectionType let nested {
+            if ¬ is_union {
+                for from nested let item {
+                    flatten_member(p, item, false, mut out)
+                }
+
+                return
+            }
+        }
+        default then pass
+    }
+
+    out.append(member)
+}
+
+fn parse_intersection_tail(parser.Parser p, mut TypeParseState state, ids.TypeSyntaxId first, span_mod.Span start, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    if ¬ eat_cap(p) then return first
+
+    let ast.TypeSyntaxNode first_node ← p.ast.type_syntax(first)
+
+    if type_kind_tag(first_node.kind) ≡ "union_hole" {
+        p.record_error("E0357", diagnostic.TypeInvalid, start, "unexpected '∩' after union hole")
+        return null
+    }
+
+    mut list<ids.TypeSyntaxId> members ← []
+    flatten_member(p, first, false, mut members)
+
+    for ∞ while ¬ p.budget_exhausted {
+        let ids.TypeSyntaxId ∪ none next_member ← parse_type_atom(p, mut state, parent, reader)
+
+        if next_member ⊭ none {
+            flatten_member(p, next_member, false, mut members)
+        }
+
+        if ¬ eat_cap(p) then break
+    }
+
+    let ast.TypeSyntaxKind kind ← variant IntersectionType { members ← members }
+    return alloc_type(p, kind, span_mod.span_merge(start, p.previous_span()), null, syntax_types.type_form_long())
+}
+
+fn parse_union_tail(parser.Parser p, mut TypeParseState state, ids.TypeSyntaxId first, span_mod.Span start, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    if ¬ eat_cup(p) then return first
+
+    let ast.TypeSyntaxNode first_node ← p.ast.type_syntax(first)
+
+    if type_kind_tag(first_node.kind) ≡ "union_hole" {
+        p.record_error("E0357", diagnostic.TypeInvalid, start, "unexpected '∪' after union hole")
+        return null
+    }
+
+    mut list<ids.TypeSyntaxId> members ← []
+    flatten_member(p, first, true, mut members)
+
+    for ∞ while ¬ p.budget_exhausted {
+        let span_mod.Span m_start ← p.current_span()
+        let ids.TypeSyntaxId ∪ none core ← parse_type_atom(p, mut state, parent, reader)
+
+        if core ⊭ none {
+            let ids.TypeSyntaxId ∪ none next_member ← parse_intersection_tail(p, mut state, core, m_start, parent, reader)
+
+            if next_member ⊭ none {
+                if type_kind_tag(p.ast.type_syntax(next_member).kind) ≡ "union_hole" {
+                    p.record_error("E0357", diagnostic.TypeInvalid, p.ast.type_syntax(next_member).span, "unexpected union hole inside union")
+                }
+                else {
+                    flatten_member(p, next_member, true, mut members)
+                }
+            }
+        }
+
+        if ¬ eat_cup(p) then break
+    }
+
+    let ast.TypeSyntaxKind kind ← variant UnionType { members ← members }
+    return alloc_type(p, kind, span_mod.span_merge(start, p.previous_span()), null, syntax_types.type_form_long())
+}
+
+fn parse_type_with_name_hole(parser.Parser p, mut TypeParseState state, bool allow_name_hole, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let span_mod.Span start ← p.current_span()
+
+    if ¬ p.enter_nested(diagnostic.TypeInvalid, start) then return null
+
+    let ids.TypeSyntaxId ∪ none core ← parse_type_atom(p, mut state, parent, reader)
+
+    if core ⊨ none {
+        p.leave_nested()
+        return null
+    }
+
+    let ids.TypeSyntaxId ∪ none inter ← parse_intersection_tail(p, mut state, core, start, parent, reader)
+
+    if inter ⊨ none {
+        p.leave_nested()
+        return null
+    }
+
+    let ids.TypeSyntaxId ∪ none ty ← parse_union_tail(p, mut state, inter, start, parent, reader)
+
+    if ty ⊨ none {
+        p.leave_nested()
+        return null
+    }
+
+    if tok_is_question(p.peek()) {
+        let span_mod.Span q_span ← p.current_span()
+        let span_mod.Span ty_span ← p.ast.type_syntax(ty).span
+        let bool separated_hole ← allow_name_hole and q_span.start ≻ ty_span.end
+
+        if ¬ separated_hole {
+            p.record_error("E0428", diagnostic.TypeInvalid, q_span, "nullable suffix 'T?' is retired; use 'T ∪ none'")
+        }
+    }
+
+    p.leave_nested()
+    return ty
+}
+
+# =========================================================================
+# Public parser entries matching `crates/radix-parser/src/types.rs`
+# =========================================================================
+# Parse a required type expression, delegating parenthesized size/range subterms to `reader`.
+@ public
+fn parse_type(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    return parse_type_with_name_hole(p, mut state, false, parent, reader)
+}
+
+# Convenience entry using D3's default expression reader.
+@ public
+fn parse_type_default(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    return parse_type_with_name_hole(p, mut state, false, parent, default_expr_reader)
+}
+
+# Parse a type immediately before a positional name slot (`let T ? ← ...`).
+@ public
+fn parse_type_before_name(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    return parse_type_with_name_hole(p, mut state, true, parent, reader)
+}
+
+# Parse a conversion target type, classifying contextual `size`/`magnitudo` as `Unsigned`.
+@ public
+fn parse_conversion_target_type(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let bool is_size ← p.check_word_pair("size", "magnitudo")
+    let ids.TypeSyntaxId ∪ none ty ← parse_type(p, mut state, parent, reader)
+
+    if ty ⊭ none and is_size {
+        let syntax_types.SyntaxBuiltinTypeHead ∪ none uns ← syntax_types.builtin_type_head_from_canonical("insignatus")
+        record_head_if_present(mut state, ty, uns)
+    }
+
+    return ty
+}
+
+# Parse a coordinate or result type inside a `space`/`spatium` declaration.
+@ public
+fn parse_space_type(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let bool is_size ← p.check_word_pair("size", "magnitudo")
+    let ids.TypeSyntaxId ∪ none ty ← parse_type(p, mut state, parent, reader)
+
+    if ty ⊭ none and is_size {
+        let ast.TypeSyntaxNode space_node ← p.ast.type_syntax(ty)
+
+        match space_node.kind {
+            case NamedType let ?, args {
+                if args.length() ≡ 0 {
+                    record_head_if_present(mut state, ty, syntax_types.builtin_type_head_from_canonical("insignatus"))
+                }
+            }
+            default then pass
+        }
+    }
+
+    return ty
+}
+
+# Parse the type-position right-hand side of `is` / `not is` (`⊨` / `⊭`).
+@ public
+fn parse_is_type_rhs(parser.Parser p, mut TypeParseState state, ids.NodeId ∪ none parent, (parser.Parser, ids.NodeId ∪ none) → ids.ExprId ∪ none ⇥ storage.StorageError reader) → ids.TypeSyntaxId ∪ none ⇥ storage.StorageError {
+    let token.Token tok ← p.peek()
+    let bool is_neg_lit ← tok_is_minus(tok) and (tok_integer_val(p.peek_at(1)) ⊭ none or tok_is_float_text(p.peek_at(1)) or tok_is_infinity(p.peek_at(1)))
+
+    if p.check_word_pair("null", "nulla") or tok_integer_val(tok) ⊭ none or tok_is_float_text(tok) or tok_is_infinity(tok) or tok_is_string_lit(tok) or tok_is_big_int(tok) or is_neg_lit {
+        p.record_error("E0357", diagnostic.TypeInvalid, p.current_span(), "value literal is not valid after type test; use equality")
+        return null
+    }
+
+    if p.check_word_pair("true", "verum") or p.check_word_pair("false", "falsum") {
+        let span_mod.Span sp ← p.current_span()
+        let bool is_true ← p.check_word_pair("true", "verum")
+        p.advance()
+        let string canonical ← when is_true then "verum" else "falsum"
+        return alloc_named_type(p, synthetic_ident(p, canonical, sp), [], sp, null, syntax_types.type_form_long())
+    }
+
+    return parse_type(p, mut state, parent, reader)
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "radix-syntax:types" let syntax_types
+import from "./parser"
+
+fn make_ident(symbol.Interner interner, string word, unsigned start, unsigned end) → token.Token {
+    return token.token_ident(interner.intern(word), start, end)
+}
+
+fn stub_expr_reader(parser.Parser p, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+    return p.parse_expr(parent)
+}
+
+describe "D4 type heads, generics, shapes, and recovery" {
+    test "parses primitive, named, qualified, and short-form width heads with exact cursor" {
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let list<token.Token> tokens ← [
+            make_ident(interner, "signed", 0, 6),
+            token.token_new(variant Comma, 6, 7),
+            token.token_eof(7)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(1), tokens, interner, parser.default_parse_options())
+        mut TypeParseState state ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(p, mut state, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert p.pos ≡ 1
+            assert p.diagnostics.length() ≡ 0
+            let ast.TypeSyntaxNode node ← p.ast.type_syntax(ty)
+            assert type_kind_tag(node.kind) ≡ "named"
+            assert syntax_types.type_form_eq(node.form, syntax_types.type_form_long())
+            let syntax_types.SyntaxBuiltinTypeHead ∪ none head ← type_head_of(state, ty)
+            assert head ⊭ none and syntax_types.builtin_type_head_tag(head) ≡ "signed"
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner iq ← symbol.interner_new(2)
+        let list<token.Token> q_tokens ← [
+            make_ident(iq, "pkg", 0, 3),
+            token.token_new(variant Dot, 3, 4),
+            make_ident(iq, "Widget", 4, 10),
+            token.token_new(variant LtAscii, 10, 11),
+            make_ident(iq, "f32", 11, 14),
+            token.token_new(variant GtAscii, 14, 15),
+            token.token_eof(15)
+        ]
+
+        mut parser.Parser pq ← parser.parser_new(ids.make_unit_id(2), q_tokens, iq, parser.default_parse_options())
+        mut TypeParseState sq ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none qty ← parse_type(pq, mut sq, null, stub_expr_reader)
+            assert qty ⊭ none
+            assert pq.pos ≡ 6
+            assert pq.diagnostics.length() ≡ 0
+            let ast.TypeSyntaxNode qnode ← pq.ast.type_syntax(qty)
+            assert type_kind_tag(qnode.kind) ≡ "qualified"
+            assert type_head_of(sq, qty) ⊨ none
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses nested generics, policy forms, and exact TypeFormLevel witnesses" {
+        let symbol.Interner interner ← symbol.interner_new(3)
+        let list<token.Token> tokens ← [
+            make_ident(interner, "trapping", 0, 8),
+            token.token_new(variant LtAscii, 8, 9),
+            make_ident(interner, "signed", 9, 15),
+            token.token_new(variant Comma, 15, 16),
+            token.token_integer(0 ∷ u64, 17, 18),
+            token.token_new(variant DotDot, 19, 22),
+            token.token_integer(16 ∷ u64, 23, 25),
+            token.token_new(variant GtAscii, 25, 26),
+            token.token_eof(26)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(3), tokens, interner, parser.default_parse_options())
+        mut TypeParseState state ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(p, mut state, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert p.pos ≡ 8
+            assert p.diagnostics.length() ≡ 0
+            let ast.TypeSyntaxNode node ← p.ast.type_syntax(ty)
+            assert node.form.tag ≡ ast.FORM_RANGED_INT_WIDTH
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner iw ← symbol.interner_new(4)
+        let list<token.Token> wrap_tokens ← [
+            make_ident(iw, "wrapping", 0, 8),
+            token.token_new(variant LtAscii, 8, 9),
+            make_ident(iw, "inf", 9, 12),
+            token.token_new(variant GtAscii, 12, 13),
+            token.token_eof(13)
+        ]
+
+        mut parser.Parser pw ← parser.parser_new(ids.make_unit_id(4), wrap_tokens, iw, parser.default_parse_options())
+        mut TypeParseState sw ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pw, mut sw, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pw.pos ≡ 4
+            assert pw.ast.type_syntax(ty).form.tag ≡ ast.FORM_WRAPPING_INF
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner ip ← symbol.interner_new(5)
+        let list<token.Token> pi_tokens ← [
+            make_ident(ip, "signed", 0, 6),
+            token.token_new(variant LBracket, 6, 7),
+            token.token_integer(12 ∷ u64, 7, 9),
+            token.token_new(variant RBracket, 9, 10),
+            token.token_eof(10)
+        ]
+
+        mut parser.Parser pp ← parser.parser_new(ids.make_unit_id(5), pi_tokens, ip, parser.default_parse_options())
+        mut TypeParseState sp ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pp, mut sp, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pp.pos ≡ 4
+            assert pp.diagnostics.length() ≡ 0
+            assert pp.ast.type_syntax(ty).form.tag ≡ ast.FORM_PARAM_INT
+            assert type_kind_tag(pp.ast.type_syntax(ty).kind) ≡ "param_int"
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "distinguishes named vs positional size args and delegates expressions to callback" {
+        let symbol.Interner interner ← symbol.interner_new(6)
+        let list<token.Token> tokens ← [
+            make_ident(interner, "Grid", 0, 4),
+            token.token_new(variant LtAscii, 4, 5),
+            make_ident(interner, "rows", 5, 9),
+            token.token_new(variant Colon, 9, 10),
+            make_ident(interner, "size", 11, 15),
+            token.token_new(variant LParen, 16, 17),
+            make_ident(interner, "h", 17, 18),
+            token.token_new(variant RParen, 18, 19),
+            token.token_new(variant Comma, 19, 20),
+            make_ident(interner, "size", 21, 25),
+            token.token_integer(8 ∷ u64, 26, 27),
+            token.token_new(variant GtAscii, 27, 28),
+            token.token_eof(28)
+        ]
+
+        mut parser.Parser p ← parser.parser_new(ids.make_unit_id(6), tokens, interner, parser.default_parse_options())
+        mut TypeParseState state ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(p, mut state, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert p.pos ≡ 12
+            assert p.diagnostics.length() ≡ 0
+            assert state.delegated_exprs.length() ≡ 1
+
+            mut unsigned named_count ← 0
+            mut unsigned pos_count ← 0
+
+            for from state.size_args let sarg {
+                match sarg.kind {
+                    case NamedSize then named_count ↑
+                    case PositionalSize then pos_count ↑
+                }
+            }
+
+            assert named_count ≡ 1
+            assert pos_count ≡ 1
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses union, intersection precedence, optional, tuple, function, and tensor shapes" {
+        let symbol.Interner interner ← symbol.interner_new(7)
+        let list<token.Token> ui_tokens ← [
+            make_ident(interner, "A", 0, 1),
+            token.token_new(variant Cap, 2, 5),
+            make_ident(interner, "B", 6, 7),
+            token.token_new(variant Cup, 8, 11),
+            make_ident(interner, "none", 12, 16),
+            token.token_eof(16)
+        ]
+
+        mut parser.Parser pui ← parser.parser_new(ids.make_unit_id(7), ui_tokens, interner, parser.default_parse_options())
+        mut TypeParseState sui ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pui, mut sui, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pui.pos ≡ 5
+            assert pui.diagnostics.length() ≡ 0
+            let ast.TypeSyntaxNode node ← pui.ast.type_syntax(ty)
+            assert type_kind_tag(node.kind) ≡ "union"
+
+            match node.kind {
+                case UnionType let members {
+                    assert members.length() ≡ 2
+                    assert type_kind_tag(pui.ast.type_syntax(members[0]).kind) ≡ "intersection"
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner itf ← symbol.interner_new(8)
+        let list<token.Token> fn_tokens ← [
+            token.token_new(variant LParen, 0, 1),
+            make_ident(itf, "f32", 1, 4),
+            token.token_new(variant Comma, 4, 5),
+            make_ident(itf, "u8", 6, 8),
+            token.token_new(variant RParen, 8, 9),
+            make_ident(itf, "pure", 10, 14),
+            token.token_new(variant Arrow, 15, 18),
+            make_ident(itf, "bool", 19, 23),
+            token.token_new(variant ExitArrow, 24, 27),
+            make_ident(itf, "string", 28, 34),
+            token.token_eof(34)
+        ]
+
+        mut parser.Parser pfn ← parser.parser_new(ids.make_unit_id(8), fn_tokens, itf, parser.default_parse_options())
+        mut TypeParseState sfn ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pfn, mut sfn, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pfn.pos ≡ 10
+            assert pfn.diagnostics.length() ≡ 0
+            assert type_kind_tag(pfn.ast.type_syntax(ty).kind) ≡ "func"
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner itt ← symbol.interner_new(9)
+        let list<token.Token> ten_tokens ← [
+            make_ident(itt, "tf32", 0, 4),
+            token.token_new(variant LBracket, 4, 5),
+            token.token_integer(2 ∷ u64, 5, 6),
+            token.token_new(variant Comma, 6, 7),
+            token.token_underscore(itt.intern("_"), 8, 9),
+            token.token_new(variant RBracket, 9, 10),
+            token.token_eof(10)
+        ]
+
+        mut parser.Parser pt ← parser.parser_new(ids.make_unit_id(9), ten_tokens, itt, parser.default_parse_options())
+        mut TypeParseState st ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pt, mut st, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pt.pos ≡ 6
+            assert pt.diagnostics.length() ≡ 0
+            assert type_kind_tag(pt.ast.type_syntax(ty).kind) ≡ "tensor"
+            assert pt.ast.type_syntax(ty).form.tag ≡ ast.FORM_SHORT
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "handles type holes, separated name hole ?, and diagnoses invalid widths & missing closers" {
+        let symbol.Interner ih ← symbol.interner_new(10)
+        let list<token.Token> hole_tokens ← [
+            make_ident(ih, "record", 0, 6),
+            token.token_new(variant LtAscii, 6, 7),
+            token.token_new(variant Star, 7, 8),
+            token.token_new(variant GtAscii, 8, 9),
+            token.token_eof(9)
+        ]
+
+        mut parser.Parser ph ← parser.parser_new(ids.make_unit_id(10), hole_tokens, ih, parser.default_parse_options())
+        mut TypeParseState sh ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(ph, mut sh, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert ph.pos ≡ 4
+            assert ph.diagnostics.length() ≡ 0
+            assert type_kind_tag(ph.ast.type_syntax(ty).kind) ≡ "field_list_hole"
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner iq ← symbol.interner_new(11)
+        let list<token.Token> name_hole_tokens ← [
+            make_ident(iq, "signed", 0, 6),
+            token.token_new(variant Question, 7, 8),
+            token.token_eof(8)
+        ]
+
+        mut parser.Parser pq ← parser.parser_new(ids.make_unit_id(11), name_hole_tokens, iq, parser.default_parse_options())
+        mut TypeParseState sq ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type_before_name(pq, mut sq, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pq.pos ≡ 1
+            assert pq.diagnostics.length() ≡ 0
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner ib ← symbol.interner_new(12)
+        let list<token.Token> bad_width_tokens ← [
+            make_ident(ib, "signed", 0, 6),
+            token.token_new(variant LBracket, 6, 7),
+            token.token_integer(1 ∷ u64, 7, 8),
+            token.token_new(variant RBracket, 8, 9),
+            token.token_eof(9)
+        ]
+
+        mut parser.Parser pb ← parser.parser_new(ids.make_unit_id(12), bad_width_tokens, ib, parser.default_parse_options())
+        mut TypeParseState sb ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pb, mut sb, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pb.pos ≡ 4
+            assert pb.diagnostics.length() ≽ 1
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner iu ← symbol.interner_new(13)
+        let list<token.Token> unclosed_tokens ← [
+            make_ident(iu, "list", 0, 4),
+            token.token_new(variant LtAscii, 4, 5),
+            make_ident(iu, "signed", 5, 11),
+            token.token_eof(11)
+        ]
+
+        mut parser.Parser pu ← parser.parser_new(ids.make_unit_id(13), unclosed_tokens, iu, parser.default_parse_options())
+        mut TypeParseState su ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pu, mut su, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pu.pos ≡ 3
+            assert pu.diagnostics.length() ≽ 1
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner ub ← symbol.interner_new(14)
+        let list<token.Token> unclosed_bracket ← [
+            make_ident(ub, "tf32", 0, 4),
+            token.token_new(variant LBracket, 4, 5),
+            token.token_integer(4 ∷ u64, 5, 6),
+            token.token_eof(6)
+        ]
+
+        mut parser.Parser pub ← parser.parser_new(ids.make_unit_id(14), unclosed_bracket, ub, parser.default_parse_options())
+        mut TypeParseState sub ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pub, mut sub, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pub.pos ≡ 3
+            assert pub.diagnostics.length() ≽ 1
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "covers nested generics, tensor/atomic/async/field/tuple/record/heap, modes, and edge errors" {
+        # Nested generic: map<string, list<trapping<u8, 0 … 255>>>
+        let symbol.Interner in1 ← symbol.interner_new(15)
+        let list<token.Token> nested_tokens ← [
+            make_ident(in1, "map", 0, 3),
+            token.token_new(variant LtAscii, 3, 4),
+            make_ident(in1, "string", 4, 10),
+            token.token_new(variant Comma, 10, 11),
+            make_ident(in1, "list", 12, 16),
+            token.token_new(variant LtAscii, 16, 17),
+            make_ident(in1, "trapping", 17, 25),
+            token.token_new(variant LtAscii, 25, 26),
+            make_ident(in1, "u8", 26, 28),
+            token.token_new(variant Comma, 28, 29),
+            token.token_integer(0 ∷ u64, 30, 31),
+            token.token_new(variant Ellipsis, 32, 35),
+            token.token_integer(255 ∷ u64, 36, 39),
+            token.token_new(variant GtAscii, 39, 40),
+            token.token_new(variant GtAscii, 40, 41),
+            token.token_new(variant GtAscii, 41, 42),
+            token.token_eof(42)
+        ]
+
+        mut parser.Parser pn ← parser.parser_new(ids.make_unit_id(15), nested_tokens, in1, parser.default_parse_options())
+        mut TypeParseState sn ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pn, mut sn, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pn.pos ≡ 16
+            assert pn.diagnostics.length() ≡ 0
+            assert type_kind_tag(pn.ast.type_syntax(ty).kind) ≡ "named"
+        }
+        catch err {
+            assert false
+        }
+
+        # Mode stays on atom, not hoisted onto union: mut A ∪ B
+        let symbol.Interner im ← symbol.interner_new(16)
+        let list<token.Token> mode_tokens ← [
+            make_ident(im, "mut", 0, 3),
+            make_ident(im, "A", 4, 5),
+            token.token_new(variant Cup, 6, 9),
+            make_ident(im, "B", 10, 11),
+            token.token_eof(11)
+        ]
+
+        mut parser.Parser pm ← parser.parser_new(ids.make_unit_id(16), mode_tokens, im, parser.default_parse_options())
+        mut TypeParseState sm ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pm, mut sm, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pm.pos ≡ 4
+            assert pm.diagnostics.length() ≡ 0
+            let ast.TypeSyntaxNode unode ← pm.ast.type_syntax(ty)
+            assert unode.mode ⊨ none
+            assert type_kind_tag(unode.kind) ≡ "union"
+
+            match unode.kind {
+                case UnionType let members {
+                    assert members.length() ≡ 2
+                    assert pm.ast.type_syntax(members[0]).mode ⊭ none
+                    assert pm.ast.type_syntax(members[1]).mode ⊨ none
+                }
+                default then assert false
+            }
+        }
+        catch err {
+            assert false
+        }
+
+        # Async failable promise: async<signed ⇥ string>
+        let symbol.Interner ia ← symbol.interner_new(17)
+        let list<token.Token> async_tokens ← [
+            make_ident(ia, "async", 0, 5),
+            token.token_new(variant LtAscii, 5, 6),
+            make_ident(ia, "signed", 6, 12),
+            token.token_new(variant ExitArrow, 13, 16),
+            make_ident(ia, "string", 17, 23),
+            token.token_new(variant GtAscii, 23, 24),
+            token.token_eof(24)
+        ]
+
+        mut parser.Parser pa ← parser.parser_new(ids.make_unit_id(17), async_tokens, ia, parser.default_parse_options())
+        mut TypeParseState sa ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pa, mut sa, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pa.pos ≡ 6
+            assert pa.diagnostics.length() ≡ 0
+            assert type_kind_tag(pa.ast.type_syntax(ty).kind) ≡ "promise_failable"
+        }
+        catch err {
+            assert false
+        }
+
+        # Delegated range bounds: trapping<signed, (lo) ‥ (hi)>
+        let symbol.Interner ir ← symbol.interner_new(18)
+        let list<token.Token> range_tokens ← [
+            make_ident(ir, "trapping", 0, 8),
+            token.token_new(variant LtAscii, 8, 9),
+            make_ident(ir, "signed", 9, 15),
+            token.token_new(variant Comma, 15, 16),
+            token.token_new(variant LParen, 17, 18),
+            make_ident(ir, "lo", 18, 20),
+            token.token_new(variant RParen, 20, 21),
+            token.token_new(variant DotDot, 22, 25),
+            token.token_new(variant LParen, 26, 27),
+            make_ident(ir, "hi", 27, 29),
+            token.token_new(variant RParen, 29, 30),
+            token.token_new(variant GtAscii, 30, 31),
+            token.token_eof(31)
+        ]
+
+        mut parser.Parser pr ← parser.parser_new(ids.make_unit_id(18), range_tokens, ir, parser.default_parse_options())
+        mut TypeParseState sr ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pr, mut sr, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pr.pos ≡ 12
+            assert pr.diagnostics.length() ≡ 0
+            assert sr.delegated_exprs.length() ≡ 2
+        }
+        catch err {
+            assert false
+        }
+
+        # Adjacent `signed?` is rejected as retired E0428; `is true` accepted; `is 1` rejected
+        let symbol.Interner ie ← symbol.interner_new(19)
+        let list<token.Token> adj_q_tokens ← [
+            make_ident(ie, "signed", 0, 6),
+            token.token_new(variant Question, 6, 7),
+            token.token_eof(7)
+        ]
+
+        mut parser.Parser pe ← parser.parser_new(ids.make_unit_id(19), adj_q_tokens, ie, parser.default_parse_options())
+        mut TypeParseState se ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ? ← parse_type_before_name(pe, mut se, null, stub_expr_reader)
+            assert pe.diagnostics.length() ≡ 1
+        }
+        catch err {
+            assert false
+        }
+
+        # `field<Patch, f32, via masked>` and `point<Patch>`
+        let symbol.Interner ifd ← symbol.interner_new(20)
+        let list<token.Token> field_tokens ← [
+            make_ident(ifd, "field", 0, 5),
+            token.token_new(variant LtAscii, 5, 6),
+            make_ident(ifd, "Patch", 6, 11),
+            token.token_new(variant Comma, 11, 12),
+            make_ident(ifd, "f32", 13, 16),
+            token.token_new(variant Comma, 16, 17),
+            make_ident(ifd, "via", 18, 21),
+            make_ident(ifd, "masked", 22, 28),
+            token.token_new(variant GtAscii, 28, 29),
+            token.token_eof(29)
+        ]
+
+        mut parser.Parser pf ← parser.parser_new(ids.make_unit_id(20), field_tokens, ifd, parser.default_parse_options())
+        mut TypeParseState sf ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pf, mut sf, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pf.pos ≡ 9
+            assert pf.diagnostics.length() ≡ 0
+            assert type_kind_tag(pf.ast.type_syntax(ty).kind) ≡ "field"
+        }
+        catch err {
+            assert false
+        }
+
+        # `parse_conversion_target_type` maps `size` to `Unsigned`
+        let symbol.Interner icv ← symbol.interner_new(21)
+        let list<token.Token> conv_tokens ← [
+            make_ident(icv, "size", 0, 4),
+            token.token_eof(4)
+        ]
+
+        mut parser.Parser pc ← parser.parser_new(ids.make_unit_id(21), conv_tokens, icv, parser.default_parse_options())
+        mut TypeParseState sc ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_conversion_target_type(pc, mut sc, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pc.pos ≡ 1
+            let syntax_types.SyntaxBuiltinTypeHead ∪ none head ← type_head_of(sc, ty)
+            assert head ⊭ none and syntax_types.builtin_type_head_tag(head) ≡ "unsigned"
+        }
+        catch err {
+            assert false
+        }
+
+        # Invalid widths & retired forms emit diagnostics while advancing cleanly
+        let symbol.Interner ix ← symbol.interner_new(22)
+        let list<token.Token> bad_cases ← [
+            make_ident(ix, "i0", 0, 2),
+            token.token_eof(2)
+        ]
+
+        mut parser.Parser px ← parser.parser_new(ids.make_unit_id(22), bad_cases, ix, parser.default_parse_options())
+        mut TypeParseState sx ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(px, mut sx, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert px.pos ≡ 1
+            assert px.diagnostics.length() ≽ 1
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner iw2 ← symbol.interner_new(23)
+        let list<token.Token> ret_words ← [
+            make_ident(iw2, "words", 0, 5),
+            token.token_new(variant LtAscii, 5, 6),
+            make_ident(iw2, "size", 6, 10),
+            token.token_integer(4 ∷ u64, 11, 12),
+            token.token_new(variant GtAscii, 12, 13),
+            token.token_eof(13)
+        ]
+
+        mut parser.Parser pw2 ← parser.parser_new(ids.make_unit_id(23), ret_words, iw2, parser.default_parse_options())
+        mut TypeParseState sw2 ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pw2, mut sw2, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pw2.pos ≡ 5
+            assert pw2.diagnostics.length() ≽ 1
+            assert pw2.ast.type_syntax(ty).form.tag ≡ ast.FORM_WORDS_LONG
+        }
+        catch err {
+            assert false
+        }
+
+        # Tuple with duplicate label rejected; matrix sugar missing shape rejected
+        let symbol.Interner itup ← symbol.interner_new(24)
+        let list<token.Token> dup_tup ← [
+            make_ident(itup, "tuple", 0, 5),
+            token.token_new(variant LtAscii, 5, 6),
+            make_ident(itup, "a", 6, 7),
+            token.token_new(variant Colon, 7, 8),
+            make_ident(itup, "f32", 9, 12),
+            token.token_new(variant Comma, 12, 13),
+            make_ident(itup, "a", 14, 15),
+            token.token_new(variant Colon, 15, 16),
+            make_ident(itup, "u8", 17, 19),
+            token.token_new(variant GtAscii, 19, 20),
+            token.token_eof(20)
+        ]
+
+        mut parser.Parser ptup ← parser.parser_new(ids.make_unit_id(24), dup_tup, itup, parser.default_parse_options())
+        mut TypeParseState stup ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(ptup, mut stup, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert ptup.pos ≡ 10
+            assert ptup.diagnostics.length() ≽ 1
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner imat ← symbol.interner_new(25)
+        let list<token.Token> bare_mat ← [
+            make_ident(imat, "mf32", 0, 4),
+            token.token_eof(4)
+        ]
+
+        mut parser.Parser pmat ← parser.parser_new(ids.make_unit_id(25), bare_mat, imat, parser.default_parse_options())
+        mut TypeParseState smat ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(pmat, mut smat, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pmat.pos ≡ 1
+            assert pmat.diagnostics.length() ≽ 1
+        }
+        catch err {
+            assert false
+        }
+
+        # Union hole `∪` and double `∪ ∪` refusal
+        let symbol.Interner ih2 ← symbol.interner_new(26)
+        let list<token.Token> uhole_tokens ← [
+            token.token_new(variant Cup, 0, 3),
+            token.token_eof(3)
+        ]
+
+        mut parser.Parser puh ← parser.parser_new(ids.make_unit_id(26), uhole_tokens, ih2, parser.default_parse_options())
+        mut TypeParseState suh ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_type(puh, mut suh, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert puh.pos ≡ 1
+            assert puh.diagnostics.length() ≡ 0
+            assert type_kind_tag(puh.ast.type_syntax(ty).kind) ≡ "union_hole"
+        }
+        catch err {
+            assert false
+        }
+
+        # `is` RHS: literal rejected, `true` accepted
+        let symbol.Interner iis ← symbol.interner_new(27)
+        let list<token.Token> is_num_tokens ← [
+            token.token_integer(42 ∷ u64, 0, 2),
+            token.token_eof(2)
+        ]
+
+        mut parser.Parser pis ← parser.parser_new(ids.make_unit_id(27), is_num_tokens, iis, parser.default_parse_options())
+        mut TypeParseState sis ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_is_type_rhs(pis, mut sis, null, stub_expr_reader)
+            assert ty ⊨ none
+            assert pis.diagnostics.length() ≡ 1
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner iit ← symbol.interner_new(28)
+        let list<token.Token> is_true_tokens ← [
+            make_ident(iit, "true", 0, 4),
+            token.token_eof(4)
+        ]
+
+        mut parser.Parser pit ← parser.parser_new(ids.make_unit_id(28), is_true_tokens, iit, parser.default_parse_options())
+        mut TypeParseState sit ← make_type_parse_state()
+
+        do {
+            let ids.TypeSyntaxId ∪ none ty ← parse_is_type_rhs(pit, mut sit, null, stub_expr_reader)
+            assert ty ⊭ none
+            assert pit.pos ≡ 1
+            assert pit.diagnostics.length() ≡ 0
+        }
+        catch err {
+            assert false
+        }
+    }
+}
