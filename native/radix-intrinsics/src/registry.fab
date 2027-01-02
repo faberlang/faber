@@ -1,0 +1,2250 @@
++++ toml
+locale = "en"
+
++++ faber
+# Static catalog and lookup for compiler-owned intrinsics (#5030, E9).
+# Mirrors crates/radix-intrinsics/src/{registry,lib}.rs at df205b7b559c7fdd68e362d993d1dc8a4224080e.
+# Pure registry data and lookups: zero diagnostics, file I/O, or locale mutation.
+import from "radix-types:ids"
+import from "radix-types:table"
+
+# --- Canonical method identity ---
+
+@ public
+enum IntrinsicId {
+    IdClz,
+    IdCtz,
+    IdOnes,
+    IdRotl,
+    IdRotr,
+    IdBswap,
+    IdAttention,
+    IdScatter,
+    IdScaled,
+    IdRouted,
+    IdBuild,
+    IdTextBytes,
+    IdActivationTanh,
+    IdSumAxis,
+    IdAbs,
+    IdDetach,
+    IdGet,
+    IdAbove,
+    IdAboveEq,
+    IdAcos,
+    IdAcosh,
+    IdAdd,
+    IdAdded,
+    IdAddedBias,
+    IdFlip,
+    IdFlipped,
+    IdAppend,
+    IdHeapPush,
+    IdHeapPop,
+    IdHeapPeek,
+    IdHeapIsEmpty,
+    IdApply,
+    IdApprox,
+    IdAt,
+    IdArgmax,
+    IdArgmin,
+    IdArgsort,
+    IdAscii,
+    IdAsin,
+    IdAsinh,
+    IdAtan,
+    IdAtan2,
+    IdAtanh,
+    IdBelow,
+    IdBelowEq,
+    IdCbrt,
+    IdCeiling,
+    IdEq,
+    IdNeq,
+    IdClamp,
+    IdKeys,
+    IdGroup,
+    IdFindAll,
+    IdCompareExchange,
+    IdComplement,
+    IdComplemented,
+    IdBitAnd,
+    IdBitAndAssign,
+    IdConj,
+    IdMatches,
+    IdContains,
+    IdControl,
+    IdConverse,
+    IdCos,
+    IdCosh,
+    IdCountNonzero,
+    IdCreate,
+    IdCross,
+    IdCrossEntropy,
+    IdCumulate,
+    IdIterator,
+    IdRemoveFirst,
+    IdDelete,
+    IdDensify,
+    IdRemoveLast,
+    IdShiftRight,
+    IdShiftedRight,
+    IdDifference,
+    IdDigit,
+    IdBitOr,
+    IdBitOrAssign,
+    IdShift,
+    IdDivide,
+    IdSplit,
+    IdDivided,
+    IdDot,
+    IdDot4,
+    IdExchange,
+    IdDrain,
+    IdExp,
+    IdExp2,
+    IdExpanded,
+    IdExpm1,
+    IdExtend,
+    IdFilter,
+    IdFinish,
+    IdEndsWith,
+    IdFinite,
+    IdFlatten,
+    IdFloor,
+    IdFma,
+    IdView,
+    IdGather,
+    IdGelu,
+    IdHas,
+    IdHypot,
+    IdSink,
+    IdInfinite,
+    IdStartsWith,
+    IdIntersect,
+    IdIntersection,
+    IdJoin,
+    IdFind,
+    IdTextFind,
+    IdText,
+    IdInvert,
+    IdDeterminant,
+    IdReverse,
+    IdLayerNorm,
+    IdLdexp,
+    IdLerp,
+    IdLetter,
+    IdEdge,
+    IdLn,
+    IdLoad,
+    IdLog10,
+    IdLog1p,
+    IdLog2,
+    IdLength,
+    IdCapacity,
+    IdOrdinal,
+    IdIndices,
+    IdPairs,
+    IdLeftFiber,
+    IdRightFiber,
+    IdCompose,
+    IdLower,
+    IdGreater,
+    IdUppercase,
+    IdMap,
+    IdMaterialize,
+    IdMatmul,
+    IdMax,
+    IdAtLeast,
+    IdMaximum,
+    IdMean,
+    IdMin,
+    IdAtMost,
+    IdMinimum,
+    IdLess,
+    IdLowercase,
+    IdModuloAssign,
+    IdModulo,
+    IdMultiply,
+    IdMultiplied,
+    IdEscape,
+    IdReplace,
+    IdNan,
+    IdNegate,
+    IdNegated,
+    IdNamed,
+    IdNorm,
+    IdNormalize,
+    IdDrop,
+    IdAll,
+    IdSort,
+    IdSorted,
+    IdSet,
+    IdPut,
+    IdPower,
+    IdTake,
+    IdFirst,
+    IdTopK,
+    IdStart,
+    IdAny,
+    IdRank,
+    IdTrim,
+    IdReduce,
+    IdRelu,
+    IdFindMatching,
+    IdBisect,
+    IdCommuta,
+    IdPosition,
+    IdInsere,
+    IdFill,
+    IdReshape,
+    IdRmsNorm,
+    IdRope,
+    IdRopeHalf,
+    IdRound,
+    IdSlice,
+    IdShape,
+    IdSigmoid,
+    IdSign,
+    IdSilu,
+    IdSin,
+    IdSinCos,
+    IdSinh,
+    IdShiftLeft,
+    IdShiftedLeft,
+    IdLogSumExp,
+    IdSoftmax,
+    IdSoftmaxCausal,
+    IdSpace,
+    IdRsqrt,
+    IdSqrt,
+    IdStore,
+    IdSubset,
+    IdSubseteq,
+    IdSubtracted,
+    IdSubtract,
+    IdSum,
+    IdSupset,
+    IdSupseteq,
+    IdDifferenceSymmetric,
+    IdTan,
+    IdTanh,
+    IdEnd,
+    IdTranspose,
+    IdPermute,
+    IdConcat,
+    IdTruncate,
+    IdTakeLast,
+    IdLast,
+    IdUnion,
+    IdUnionShared,
+    IdUpper,
+    IdIsEmpty,
+    IdValues
+}
+
+@ public
+enum IntrinsicReceiver {
+    RecvScalarText,
+    RecvList,
+    RecvMap,
+    RecvSet,
+    RecvString,
+    RecvAscii,
+    RecvWordBits,
+    RecvNumeric,
+    RecvFloat,
+    RecvDecimal,
+    RecvTensor,
+    RecvSpace,
+    RecvPoint,
+    RecvMatrix,
+    RecvSparse,
+    RecvVector,
+    RecvRange,
+    RecvAtomic,
+    RecvQueue,
+    RecvStack,
+    RecvHeap,
+    RecvRegex,
+    RecvMatch,
+    RecvComplex
+}
+
+@ public
+enum IntrinsicParamKind {
+    ParamSpacePoint,
+    ParamInner,
+    ParamKey,
+    ParamValue,
+    ParamIntIndex,
+    ParamString,
+    ParamStringOrReplacer,
+    ParamSetInner,
+    ParamPredicate,
+    ParamMapper,
+    ParamReducer,
+    ParamAccumulator,
+    ParamIntArray,
+    ParamElementArray,
+    ParamTensorIndexIds,
+    ParamTensorIntegerIds,
+    ParamReceiverSelf,
+    ParamTensorPeer,
+    ParamTensorMatmulPeer,
+    ParamAtomicElement,
+    ParamLdexpExponent
+}
+
+@ public
+enum IntrinsicReturnKind {
+    RetTextBytesView,
+    RetVoid,
+    RetBool,
+    RetShapedBoolMask,
+    RetInt,
+    RetString,
+    RetStringOne,
+    RetOptionStringOne,
+    RetAsciiOne,
+    RetOptionAsciiOne,
+    RetInner,
+    RetValue,
+    RetNumericInner,
+    RetNumericSum,
+    RetOptionInner,
+    RetOptionValue,
+    RetArrayInner,
+    RetArrayInt,
+    RetTopKPair,
+    RetRelationPairs,
+    RetRelationFiber,
+    RetTensorTopkPair,
+    RetArrayKey,
+    RetArrayValue,
+    RetSetInner,
+    RetSameWidthUnsigned,
+    RetSameAsReceiver,
+    RetOptionReceiver,
+    RetOptionInt,
+    RetOptionTextIndex,
+    RetSinCosPair,
+    RetIntFromFloat,
+    RetFloatFromElement,
+    RetDenseFromSparse,
+    RetGatherShape,
+    RetMapperArray,
+    RetMapperSet,
+    RetReducerInfer,
+    RetReducerArray,
+    RetStringArray,
+    RetOptionMatch,
+    RetMatchArray,
+    RetOptionString,
+    RetCursorStringOne,
+    RetCursorAsciiOne,
+    RetGenericType
+}
+
+@ public
+enum IntrinsicMirKind {
+    MirWordBit,
+    MirCollection,
+    MirScalarMath,
+    MirTensorMath,
+    MirTensorMath2,
+    MirAtomic,
+    MirHigherOrderAll,
+    MirHigherOrderAny,
+    MirHigherOrderFind,
+    MirHigherOrderPosition,
+    MirListExtend,
+    MirListInsert,
+    MirListSwap,
+    MirByteSliceView,
+    MirTextBytesView,
+    MirTensorSliceView,
+    MirCharClass,
+    MirFloatClass,
+    MirHigherOrderFilter,
+    MirHigherOrderMap,
+    MirHigherOrderReduce,
+    MirHigherOrderSortBy,
+    MirRegisterMath,
+    MirHigherOrderScan,
+    MirCodegenOnly,
+    MirTensorEdgePolicy,
+    MirComplex
+}
+
+@ public
+enum GenericParamSort {
+    SortType,
+    SortSize,
+    SortPolicy
+}
+
+@ public
+union CatalogGenericDefault {
+    DefaultNone,
+    DefaultValue,
+    DefaultPolicyWord {
+        string word
+    }
+}
+
+@ public
+class CatalogGenericParam {
+    let string name
+    let GenericParamSort sort
+    let CatalogGenericDefault default_value
+}
+
+@ public
+union IntrinsicLifecycle {
+    Active,
+    Deprecated {
+        string diagnostic_code
+        string ∪ none replacement
+    },
+    Retired {
+        string diagnostic_code
+    }
+}
+
+@ public
+class MethodIntrinsic {
+    let IntrinsicReceiver receiver
+    let string canonical_name
+    let IntrinsicId id
+    let list<CatalogGenericParam> generics
+    let list<string> valid_via_words
+    let unsigned arg_count
+    let list<IntrinsicParamKind> params
+    let IntrinsicReturnKind return_kind
+    let IntrinsicMirKind mir_kind
+    let string mir_op_name
+    let string ∪ none missing_generic_issue
+    let string ∪ none excess_generic_issue
+    let string ∪ none value_arity_issue
+    let bool failable
+    let unsigned ∪ none range_checked_arg
+    let unsigned ∪ none axis_arg
+    let IntrinsicLifecycle lifecycle
+}
+
+@ public
+enum NamespaceReturnKind {
+    NsGenericType,
+    NsReceiveView,
+    NsSendView
+}
+
+@ public
+class NamespaceIntrinsic {
+    let string namespace_name
+    let string canonical_name
+    let list<CatalogGenericParam> generics
+    let unsigned arg_count
+    let string ∪ none missing_generic_issue
+    let string ∪ none excess_generic_issue
+    let string ∪ none value_arity_issue
+    let string ∪ none diagnostic_method
+    let NamespaceReturnKind return_kind
+    let IntrinsicLifecycle lifecycle
+}
+
+@ public
+enum SermoViewKind {
+    ViewSend,
+    ViewReceive
+}
+
+@ public
+class SermoViewMethod {
+    let SermoViewKind view
+    let string canonical_name
+}
+
+@ public
+class IntrinsicRegistry {
+    mut list<MethodIntrinsic> methods
+    mut map<string, list<unsigned>> method_buckets
+    mut list<NamespaceIntrinsic> namespaces
+    mut map<string, list<unsigned>> namespace_buckets
+    mut list<SermoViewMethod> sermo_methods
+    mut map<string, IntrinsicId> id_by_key
+    mut map<string, string> alias_to_canonical
+}
+
+# --- Enum helpers and canonical keys ---
+
+@ public
+fn intrinsic_receiver_name(IntrinsicReceiver receiver) → string {
+    match receiver {
+        case RecvScalarText then return "ScalarText"
+        case RecvList then return "List"
+        case RecvMap then return "Map"
+        case RecvSet then return "Set"
+        case RecvString then return "String"
+        case RecvAscii then return "Ascii"
+        case RecvWordBits then return "WordBits"
+        case RecvNumeric then return "Numeric"
+        case RecvFloat then return "Float"
+        case RecvDecimal then return "Decimal"
+        case RecvTensor then return "Tensor"
+        case RecvSpace then return "Space"
+        case RecvPoint then return "Point"
+        case RecvMatrix then return "Matrix"
+        case RecvSparse then return "Sparse"
+        case RecvVector then return "Vector"
+        case RecvRange then return "Range"
+        case RecvAtomic then return "Atomic"
+        case RecvQueue then return "Queue"
+        case RecvStack then return "Stack"
+        case RecvHeap then return "Heap"
+        case RecvRegex then return "Regex"
+        case RecvMatch then return "Match"
+        case RecvComplex then return "Complex"
+    }
+}
+
+fn gparam(string name, GenericParamSort sort, CatalogGenericDefault default_value) → CatalogGenericParam {
+    return CatalogGenericParam { name ← name, sort ← sort, default_value ← default_value }
+}
+
+@ public
+fn lifecycle_is_active(IntrinsicLifecycle lifecycle) → bool {
+    match lifecycle {
+        case Active then return true
+        default then return false
+    }
+}
+
+@ public
+fn lifecycle_is_retired(IntrinsicLifecycle lifecycle) → bool {
+    match lifecycle {
+        case Retired let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn lifecycle_diagnostic_code(IntrinsicLifecycle lifecycle) → string ∪ none {
+    match lifecycle {
+        case Active then return null
+        case Deprecated let code, ? then return code
+        case Retired let code then return code
+    }
+}
+
+fn method_bucket_key(IntrinsicReceiver receiver, string method) → string {
+    return "§::§"(intrinsic_receiver_name(receiver), method)
+}
+
+fn namespace_bucket_key(string namespace_name, string method) → string {
+    return "§.§"(namespace_name, method)
+}
+
+fn add_full(mut IntrinsicRegistry reg, MethodIntrinsic row) → void {
+    let unsigned pos ← reg.methods.length()
+    reg.methods.append(row)
+    let string bkey ← method_bucket_key(row.receiver, row.canonical_name)
+    let list<unsigned> ∪ none existing ← reg.method_buckets.get(bkey)
+
+    if existing ⊨ none {
+        reg.method_buckets[bkey] ← [pos]
+        return
+    }
+
+    mut list<unsigned> next ← copy existing
+    next.append(pos)
+    reg.method_buckets[bkey] ← next
+}
+
+fn add_plain(mut IntrinsicRegistry reg, IntrinsicReceiver receiver, string name, IntrinsicId id, list<IntrinsicParamKind> params, IntrinsicReturnKind return_kind, IntrinsicMirKind mir_kind, string mir_op_name) → void {
+    let MethodIntrinsic row ← MethodIntrinsic { receiver ← receiver, canonical_name ← name, id ← id, generics ← [], valid_via_words ← [], arg_count ← params.length(), params ← params, return_kind ← return_kind, mir_kind ← mir_kind, mir_op_name ← mir_op_name, missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active }
+    add_full(mut reg, row)
+}
+
+fn add_ns(mut IntrinsicRegistry reg, NamespaceIntrinsic row) → void {
+    let unsigned pos ← reg.namespaces.length()
+    reg.namespaces.append(row)
+    let string bkey ← namespace_bucket_key(row.namespace_name, row.canonical_name)
+    let list<unsigned> ∪ none existing ← reg.namespace_buckets.get(bkey)
+
+    if existing ⊨ none {
+        reg.namespace_buckets[bkey] ← [pos]
+        return
+    }
+
+    mut list<unsigned> next ← copy existing
+    next.append(pos)
+    reg.namespace_buckets[bkey] ← next
+}
+
+fn id_key_part_0(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdClz then return "clz"
+        case IdCtz then return "ctz"
+        case IdOnes then return "ones"
+        case IdRotl then return "rotl"
+        case IdRotr then return "rotr"
+        case IdBswap then return "bswap"
+        case IdAttention then return "attention"
+        case IdScatter then return "scatter"
+        case IdScaled then return "scaled"
+        case IdRouted then return "routed"
+        case IdBuild then return "strue"
+        case IdTextBytes then return "prospectus_octetorum"
+        case IdActivationTanh then return "activatio_tanh"
+        case IdSumAxis then return "summa_axis"
+        case IdAbs then return "abs"
+        case IdDetach then return "detach"
+        case IdGet then return "accipe"
+        case IdAbove then return "above"
+        case IdAboveEq then return "aboveeq"
+        case IdAcos then return "acos"
+        default then return null
+    }
+}
+
+fn id_key_part_1(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdAcosh then return "acosh"
+        case IdAdd then return "adde"
+        case IdAdded then return "addita"
+        case IdAddedBias then return "addita_bias"
+        case IdFlip then return "alterna"
+        case IdFlipped then return "alternata"
+        case IdAppend then return "appende"
+        case IdHeapPush then return "inice"
+        case IdHeapPop then return "exime"
+        case IdHeapPeek then return "inspice"
+        case IdHeapIsEmpty then return "inanis"
+        case IdApply then return "applica"
+        case IdApprox then return "approximata"
+        case IdAt then return "apud"
+        case IdArgmax then return "argmaxima"
+        case IdArgmin then return "argminima"
+        case IdArgsort then return "argsort"
+        case IdAscii then return "ascii"
+        case IdAsin then return "asin"
+        case IdAsinh then return "asinh"
+        default then return null
+    }
+}
+
+fn id_key_part_2(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdAtan then return "atan"
+        case IdAtan2 then return "atan2"
+        case IdAtanh then return "atanh"
+        case IdBelow then return "below"
+        case IdBelowEq then return "beloweq"
+        case IdCbrt then return "cbrt"
+        case IdCeiling then return "ceiling"
+        case IdEq then return "eq"
+        case IdNeq then return "neq"
+        case IdClamp then return "clamp"
+        case IdKeys then return "claves"
+        case IdGroup then return "coetus"
+        case IdFindAll then return "collecta"
+        case IdCompareExchange then return "compare_exchange"
+        case IdComplement then return "complementa"
+        case IdComplemented then return "complementata"
+        case IdBitAnd then return "coniuncta"
+        case IdBitAndAssign then return "coniunge"
+        case IdConj then return "conj"
+        case IdMatches then return "consentit"
+        default then return null
+    }
+}
+
+fn id_key_part_3(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdContains then return "continet"
+        case IdControl then return "control"
+        case IdConverse then return "conversa"
+        case IdCos then return "cos"
+        case IdCosh then return "cosh"
+        case IdCountNonzero then return "count_nonzero"
+        case IdCreate then return "crea"
+        case IdCross then return "cross"
+        case IdCrossEntropy then return "cross_entropy"
+        case IdCumulate then return "cumulata"
+        case IdIterator then return "cursor"
+        case IdRemoveFirst then return "decapita"
+        case IdDelete then return "dele"
+        case IdDensify then return "densata"
+        case IdRemoveLast then return "detrahe"
+        case IdShiftRight then return "dextra"
+        case IdShiftedRight then return "dextrata"
+        case IdDifference then return "differentia"
+        case IdDigit then return "digit"
+        case IdBitOr then return "disiuncta"
+        default then return null
+    }
+}
+
+fn id_key_part_4(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdBitOrAssign then return "disiunge"
+        case IdShift then return "disloco"
+        case IdDivide then return "divida"
+        case IdSplit then return "divide"
+        case IdDivided then return "divisa"
+        case IdDot then return "dot"
+        case IdDot4 then return "dot4"
+        case IdExchange then return "exchange"
+        case IdDrain then return "exhauri"
+        case IdExp then return "exp"
+        case IdExp2 then return "exp2"
+        case IdExpanded then return "expande"
+        case IdExpm1 then return "expm1"
+        case IdExtend then return "extende"
+        case IdFilter then return "filtrata"
+        case IdFinish then return "fini"
+        case IdEndsWith then return "finis"
+        case IdFinite then return "finite"
+        case IdFlatten then return "flatten"
+        case IdFloor then return "floor"
+        default then return null
+    }
+}
+
+fn id_key_part_5(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdFma then return "fma"
+        case IdView then return "formata"
+        case IdGather then return "gather"
+        case IdGelu then return "gelu"
+        case IdHas then return "habet"
+        case IdHypot then return "hypot"
+        case IdSink then return "immerge"
+        case IdInfinite then return "infinite"
+        case IdStartsWith then return "initium"
+        case IdIntersect then return "inter"
+        case IdIntersection then return "intersectio"
+        case IdJoin then return "conglutina"
+        case IdFind then return "inventa"
+        case IdTextFind then return "reperi"
+        case IdText then return "inventum"
+        case IdInvert then return "inversa"
+        case IdDeterminant then return "determinans"
+        case IdReverse then return "inverte"
+        case IdLayerNorm then return "layer_norm"
+        case IdLdexp then return "ldexp"
+        default then return null
+    }
+}
+
+fn id_key_part_6(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdLerp then return "lerp"
+        case IdLetter then return "letter"
+        case IdEdge then return "limes"
+        case IdLn then return "ln"
+        case IdLoad then return "load"
+        case IdLog10 then return "log10"
+        case IdLog1p then return "log1p"
+        case IdLog2 then return "log2"
+        case IdLength then return "longitudo"
+        case IdCapacity then return "capacitas"
+        case IdOrdinal then return "ordinalis"
+        case IdIndices then return "indices"
+        case IdPairs then return "paria"
+        case IdLeftFiber then return "fibra_sinistra"
+        case IdRightFiber then return "fibra_dextra"
+        case IdCompose then return "compone"
+        case IdLower then return "lower"
+        case IdGreater then return "maior"
+        case IdUppercase then return "maiuscula"
+        case IdMap then return "mappata"
+        default then return null
+    }
+}
+
+fn id_key_part_7(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdMaterialize then return "materialize"
+        case IdMatmul then return "matmul"
+        case IdMax then return "maxima"
+        case IdAtLeast then return "maxime"
+        case IdMaximum then return "maximus"
+        case IdMean then return "mean"
+        case IdMin then return "minima"
+        case IdAtMost then return "minime"
+        case IdMinimum then return "minimus"
+        case IdLess then return "minor"
+        case IdLowercase then return "minuscula"
+        case IdModuloAssign then return "modula"
+        case IdModulo then return "modulata"
+        case IdMultiply then return "multiplica"
+        case IdMultiplied then return "multiplicata"
+        case IdEscape then return "munita"
+        case IdReplace then return "muta"
+        case IdNan then return "nan"
+        case IdNegate then return "nega"
+        case IdNegated then return "negativa"
+        default then return null
+    }
+}
+
+fn id_key_part_8(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdNamed then return "nominatus"
+        case IdNorm then return "norm"
+        case IdNormalize then return "normalize"
+        case IdDrop then return "omissa"
+        case IdAll then return "omnia"
+        case IdSort then return "ordina"
+        case IdSorted then return "ordinata"
+        case IdSet then return "ponde"
+        case IdPut then return "pone"
+        case IdPower then return "power"
+        case IdTake then return "prima"
+        case IdFirst then return "primus"
+        case IdTopK then return "topk"
+        case IdStart then return "principium"
+        case IdAny then return "quilibet"
+        case IdRank then return "rank"
+        case IdTrim then return "recide"
+        case IdReduce then return "reducta"
+        case IdRelu then return "relu"
+        case IdFindMatching then return "reperta"
+        default then return null
+    }
+}
+
+fn id_key_part_9(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdBisect then return "biseca"
+        case IdCommuta then return "commuta"
+        case IdPosition then return "positio"
+        case IdInsere then return "insere"
+        case IdFill then return "reple"
+        case IdReshape then return "reshape"
+        case IdRmsNorm then return "rms_norm"
+        case IdRope then return "rope"
+        case IdRopeHalf then return "rope_half"
+        case IdRound then return "round"
+        case IdSlice then return "sectio"
+        case IdShape then return "shape"
+        case IdSigmoid then return "sigmoid"
+        case IdSign then return "sign"
+        case IdSilu then return "silu"
+        case IdSin then return "sin"
+        case IdSinCos then return "sincos"
+        case IdSinh then return "sinh"
+        case IdShiftLeft then return "sinistra"
+        case IdShiftedLeft then return "sinistrata"
+        default then return null
+    }
+}
+
+fn id_key_part_10(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdLogSumExp then return "logsumexp"
+        case IdSoftmax then return "softmax"
+        case IdSoftmaxCausal then return "softmax_causal"
+        case IdSpace then return "space"
+        case IdRsqrt then return "rsqrt"
+        case IdSqrt then return "sqrt"
+        case IdStore then return "store"
+        case IdSubset then return "subset"
+        case IdSubseteq then return "subseteq"
+        case IdSubtracted then return "subtracta"
+        case IdSubtract then return "subtrahe"
+        case IdSum then return "summa"
+        case IdSupset then return "supset"
+        case IdSupseteq then return "supseteq"
+        case IdDifferenceSymmetric then return "symmetrica"
+        case IdTan then return "tan"
+        case IdTanh then return "tanh"
+        case IdEnd then return "terminus"
+        case IdTranspose then return "transpose"
+        case IdPermute then return "permute"
+        default then return null
+    }
+}
+
+fn id_key_part_11(IntrinsicId id) → string ∪ none {
+    match id {
+        case IdConcat then return "concat"
+        case IdTruncate then return "truncate"
+        case IdTakeLast then return "ultima"
+        case IdLast then return "ultimus"
+        case IdUnion then return "unio"
+        case IdUnionShared then return "union"
+        case IdUpper then return "upper"
+        case IdIsEmpty then return "vacua"
+        case IdValues then return "valores"
+        default then return null
+    }
+}
+
+fn seed_id_map(mut IntrinsicRegistry reg) → void {
+    reg.id_by_key["clz"] ← IdClz
+    reg.id_by_key["ctz"] ← IdCtz
+    reg.id_by_key["ones"] ← IdOnes
+    reg.id_by_key["rotl"] ← IdRotl
+    reg.id_by_key["rotr"] ← IdRotr
+    reg.id_by_key["bswap"] ← IdBswap
+    reg.id_by_key["attention"] ← IdAttention
+    reg.id_by_key["scatter"] ← IdScatter
+    reg.id_by_key["scaled"] ← IdScaled
+    reg.id_by_key["routed"] ← IdRouted
+    reg.id_by_key["strue"] ← IdBuild
+    reg.id_by_key["prospectus_octetorum"] ← IdTextBytes
+    reg.id_by_key["activatio_tanh"] ← IdActivationTanh
+    reg.id_by_key["summa_axis"] ← IdSumAxis
+    reg.id_by_key["abs"] ← IdAbs
+    reg.id_by_key["detach"] ← IdDetach
+    reg.id_by_key["accipe"] ← IdGet
+    reg.id_by_key["above"] ← IdAbove
+    reg.id_by_key["aboveeq"] ← IdAboveEq
+    reg.id_by_key["acos"] ← IdAcos
+    reg.id_by_key["acosh"] ← IdAcosh
+    reg.id_by_key["adde"] ← IdAdd
+    reg.id_by_key["addita"] ← IdAdded
+    reg.id_by_key["addita_bias"] ← IdAddedBias
+    reg.id_by_key["alterna"] ← IdFlip
+    reg.id_by_key["alternata"] ← IdFlipped
+    reg.id_by_key["appende"] ← IdAppend
+    reg.id_by_key["inice"] ← IdHeapPush
+    reg.id_by_key["exime"] ← IdHeapPop
+    reg.id_by_key["inspice"] ← IdHeapPeek
+    reg.id_by_key["inanis"] ← IdHeapIsEmpty
+    reg.id_by_key["applica"] ← IdApply
+    reg.id_by_key["approximata"] ← IdApprox
+    reg.id_by_key["apud"] ← IdAt
+    reg.id_by_key["argmaxima"] ← IdArgmax
+    reg.id_by_key["argminima"] ← IdArgmin
+    reg.id_by_key["argsort"] ← IdArgsort
+    reg.id_by_key["ascii"] ← IdAscii
+    reg.id_by_key["asin"] ← IdAsin
+    reg.id_by_key["asinh"] ← IdAsinh
+    reg.id_by_key["atan"] ← IdAtan
+    reg.id_by_key["atan2"] ← IdAtan2
+    reg.id_by_key["atanh"] ← IdAtanh
+    reg.id_by_key["below"] ← IdBelow
+    reg.id_by_key["beloweq"] ← IdBelowEq
+    reg.id_by_key["cbrt"] ← IdCbrt
+    reg.id_by_key["ceiling"] ← IdCeiling
+    reg.id_by_key["eq"] ← IdEq
+    reg.id_by_key["neq"] ← IdNeq
+    reg.id_by_key["clamp"] ← IdClamp
+    reg.id_by_key["claves"] ← IdKeys
+    reg.id_by_key["coetus"] ← IdGroup
+    reg.id_by_key["collecta"] ← IdFindAll
+    reg.id_by_key["compare_exchange"] ← IdCompareExchange
+    reg.id_by_key["complementa"] ← IdComplement
+    reg.id_by_key["complementata"] ← IdComplemented
+    reg.id_by_key["coniuncta"] ← IdBitAnd
+    reg.id_by_key["coniunge"] ← IdBitAndAssign
+    reg.id_by_key["conj"] ← IdConj
+    reg.id_by_key["consentit"] ← IdMatches
+    reg.id_by_key["continet"] ← IdContains
+    reg.id_by_key["control"] ← IdControl
+    reg.id_by_key["conversa"] ← IdConverse
+    reg.id_by_key["cos"] ← IdCos
+    reg.id_by_key["cosh"] ← IdCosh
+    reg.id_by_key["count_nonzero"] ← IdCountNonzero
+    reg.id_by_key["crea"] ← IdCreate
+    reg.id_by_key["cross"] ← IdCross
+    reg.id_by_key["cross_entropy"] ← IdCrossEntropy
+    reg.id_by_key["cumulata"] ← IdCumulate
+    reg.id_by_key["cursor"] ← IdIterator
+    reg.id_by_key["decapita"] ← IdRemoveFirst
+    reg.id_by_key["dele"] ← IdDelete
+    reg.id_by_key["densata"] ← IdDensify
+    reg.id_by_key["detrahe"] ← IdRemoveLast
+    reg.id_by_key["dextra"] ← IdShiftRight
+    reg.id_by_key["dextrata"] ← IdShiftedRight
+    reg.id_by_key["differentia"] ← IdDifference
+    reg.id_by_key["digit"] ← IdDigit
+    reg.id_by_key["disiuncta"] ← IdBitOr
+    reg.id_by_key["disiunge"] ← IdBitOrAssign
+    reg.id_by_key["disloco"] ← IdShift
+    reg.id_by_key["divida"] ← IdDivide
+    reg.id_by_key["divide"] ← IdSplit
+    reg.id_by_key["divisa"] ← IdDivided
+    reg.id_by_key["dot"] ← IdDot
+    reg.id_by_key["dot4"] ← IdDot4
+    reg.id_by_key["exchange"] ← IdExchange
+    reg.id_by_key["exhauri"] ← IdDrain
+    reg.id_by_key["exp"] ← IdExp
+    reg.id_by_key["exp2"] ← IdExp2
+    reg.id_by_key["expande"] ← IdExpanded
+    reg.id_by_key["expm1"] ← IdExpm1
+    reg.id_by_key["extende"] ← IdExtend
+    reg.id_by_key["filtrata"] ← IdFilter
+    reg.id_by_key["fini"] ← IdFinish
+    reg.id_by_key["finis"] ← IdEndsWith
+    reg.id_by_key["finite"] ← IdFinite
+    reg.id_by_key["flatten"] ← IdFlatten
+    reg.id_by_key["floor"] ← IdFloor
+    reg.id_by_key["fma"] ← IdFma
+    reg.id_by_key["formata"] ← IdView
+    reg.id_by_key["gather"] ← IdGather
+    reg.id_by_key["gelu"] ← IdGelu
+    reg.id_by_key["habet"] ← IdHas
+    reg.id_by_key["hypot"] ← IdHypot
+    reg.id_by_key["immerge"] ← IdSink
+    reg.id_by_key["infinite"] ← IdInfinite
+    reg.id_by_key["initium"] ← IdStartsWith
+    reg.id_by_key["inter"] ← IdIntersect
+    reg.id_by_key["intersectio"] ← IdIntersection
+    reg.id_by_key["conglutina"] ← IdJoin
+    reg.id_by_key["inventa"] ← IdFind
+    reg.id_by_key["reperi"] ← IdTextFind
+    reg.id_by_key["inventum"] ← IdText
+    reg.id_by_key["inversa"] ← IdInvert
+    reg.id_by_key["determinans"] ← IdDeterminant
+    reg.id_by_key["inverte"] ← IdReverse
+    reg.id_by_key["layer_norm"] ← IdLayerNorm
+    reg.id_by_key["ldexp"] ← IdLdexp
+    reg.id_by_key["lerp"] ← IdLerp
+    reg.id_by_key["letter"] ← IdLetter
+    reg.id_by_key["limes"] ← IdEdge
+    reg.id_by_key["ln"] ← IdLn
+    reg.id_by_key["load"] ← IdLoad
+    reg.id_by_key["log10"] ← IdLog10
+    reg.id_by_key["log1p"] ← IdLog1p
+    reg.id_by_key["log2"] ← IdLog2
+    reg.id_by_key["longitudo"] ← IdLength
+    reg.id_by_key["capacitas"] ← IdCapacity
+    reg.id_by_key["ordinalis"] ← IdOrdinal
+    reg.id_by_key["indices"] ← IdIndices
+    reg.id_by_key["paria"] ← IdPairs
+    reg.id_by_key["fibra_sinistra"] ← IdLeftFiber
+    reg.id_by_key["fibra_dextra"] ← IdRightFiber
+    reg.id_by_key["compone"] ← IdCompose
+    reg.id_by_key["lower"] ← IdLower
+    reg.id_by_key["maior"] ← IdGreater
+    reg.id_by_key["maiuscula"] ← IdUppercase
+    reg.id_by_key["mappata"] ← IdMap
+    reg.id_by_key["materialize"] ← IdMaterialize
+    reg.id_by_key["matmul"] ← IdMatmul
+    reg.id_by_key["maxima"] ← IdMax
+    reg.id_by_key["maxime"] ← IdAtLeast
+    reg.id_by_key["maximus"] ← IdMaximum
+    reg.id_by_key["mean"] ← IdMean
+    reg.id_by_key["minima"] ← IdMin
+    reg.id_by_key["minime"] ← IdAtMost
+    reg.id_by_key["minimus"] ← IdMinimum
+    reg.id_by_key["minor"] ← IdLess
+    reg.id_by_key["minuscula"] ← IdLowercase
+    reg.id_by_key["modula"] ← IdModuloAssign
+    reg.id_by_key["modulata"] ← IdModulo
+    reg.id_by_key["multiplica"] ← IdMultiply
+    reg.id_by_key["multiplicata"] ← IdMultiplied
+    reg.id_by_key["munita"] ← IdEscape
+    reg.id_by_key["muta"] ← IdReplace
+    reg.id_by_key["nan"] ← IdNan
+    reg.id_by_key["nega"] ← IdNegate
+    reg.id_by_key["negativa"] ← IdNegated
+    reg.id_by_key["nominatus"] ← IdNamed
+    reg.id_by_key["norm"] ← IdNorm
+    reg.id_by_key["normalize"] ← IdNormalize
+    reg.id_by_key["omissa"] ← IdDrop
+    reg.id_by_key["omnia"] ← IdAll
+    reg.id_by_key["ordina"] ← IdSort
+    reg.id_by_key["ordinata"] ← IdSorted
+    reg.id_by_key["ponde"] ← IdSet
+    reg.id_by_key["pone"] ← IdPut
+    reg.id_by_key["power"] ← IdPower
+    reg.id_by_key["prima"] ← IdTake
+    reg.id_by_key["primus"] ← IdFirst
+    reg.id_by_key["topk"] ← IdTopK
+    reg.id_by_key["principium"] ← IdStart
+    reg.id_by_key["quilibet"] ← IdAny
+    reg.id_by_key["rank"] ← IdRank
+    reg.id_by_key["recide"] ← IdTrim
+    reg.id_by_key["reducta"] ← IdReduce
+    reg.id_by_key["relu"] ← IdRelu
+    reg.id_by_key["reperta"] ← IdFindMatching
+    reg.id_by_key["biseca"] ← IdBisect
+    reg.id_by_key["commuta"] ← IdCommuta
+    reg.id_by_key["positio"] ← IdPosition
+    reg.id_by_key["insere"] ← IdInsere
+    reg.id_by_key["reple"] ← IdFill
+    reg.id_by_key["reshape"] ← IdReshape
+    reg.id_by_key["rms_norm"] ← IdRmsNorm
+    reg.id_by_key["rope"] ← IdRope
+    reg.id_by_key["rope_half"] ← IdRopeHalf
+    reg.id_by_key["round"] ← IdRound
+    reg.id_by_key["sectio"] ← IdSlice
+    reg.id_by_key["shape"] ← IdShape
+    reg.id_by_key["sigmoid"] ← IdSigmoid
+    reg.id_by_key["sign"] ← IdSign
+    reg.id_by_key["silu"] ← IdSilu
+    reg.id_by_key["sin"] ← IdSin
+    reg.id_by_key["sincos"] ← IdSinCos
+    reg.id_by_key["sinh"] ← IdSinh
+    reg.id_by_key["sinistra"] ← IdShiftLeft
+    reg.id_by_key["sinistrata"] ← IdShiftedLeft
+    reg.id_by_key["logsumexp"] ← IdLogSumExp
+    reg.id_by_key["softmax"] ← IdSoftmax
+    reg.id_by_key["softmax_causal"] ← IdSoftmaxCausal
+    reg.id_by_key["space"] ← IdSpace
+    reg.id_by_key["rsqrt"] ← IdRsqrt
+    reg.id_by_key["sqrt"] ← IdSqrt
+    reg.id_by_key["store"] ← IdStore
+    reg.id_by_key["subset"] ← IdSubset
+    reg.id_by_key["subseteq"] ← IdSubseteq
+    reg.id_by_key["subtracta"] ← IdSubtracted
+    reg.id_by_key["subtrahe"] ← IdSubtract
+    reg.id_by_key["summa"] ← IdSum
+    reg.id_by_key["supset"] ← IdSupset
+    reg.id_by_key["supseteq"] ← IdSupseteq
+    reg.id_by_key["symmetrica"] ← IdDifferenceSymmetric
+    reg.id_by_key["tan"] ← IdTan
+    reg.id_by_key["tanh"] ← IdTanh
+    reg.id_by_key["terminus"] ← IdEnd
+    reg.id_by_key["transpose"] ← IdTranspose
+    reg.id_by_key["permute"] ← IdPermute
+    reg.id_by_key["concat"] ← IdConcat
+    reg.id_by_key["truncate"] ← IdTruncate
+    reg.id_by_key["ultima"] ← IdTakeLast
+    reg.id_by_key["ultimus"] ← IdLast
+    reg.id_by_key["unio"] ← IdUnion
+    reg.id_by_key["union"] ← IdUnionShared
+    reg.id_by_key["upper"] ← IdUpper
+    reg.id_by_key["vacua"] ← IdIsEmpty
+    reg.id_by_key["valores"] ← IdValues
+}
+
+@ public
+fn intrinsic_id_all() → list<IntrinsicId> {
+    return [IdClz, IdCtz, IdOnes, IdRotl, IdRotr, IdBswap, IdAttention, IdScatter, IdScaled, IdRouted, IdBuild, IdTextBytes, IdActivationTanh, IdSumAxis, IdAbs, IdDetach, IdGet, IdAbove, IdAboveEq, IdAcos, IdAcosh, IdAdd, IdAdded, IdAddedBias, IdFlip, IdFlipped, IdAppend, IdHeapPush, IdHeapPop, IdHeapPeek, IdHeapIsEmpty, IdApply, IdApprox, IdAt, IdArgmax, IdArgmin, IdArgsort, IdAscii, IdAsin, IdAsinh, IdAtan, IdAtan2, IdAtanh, IdBelow, IdBelowEq, IdCbrt, IdCeiling, IdEq, IdNeq, IdClamp, IdKeys, IdGroup, IdFindAll, IdCompareExchange, IdComplement, IdComplemented, IdBitAnd, IdBitAndAssign, IdConj, IdMatches, IdContains, IdControl, IdConverse, IdCos, IdCosh, IdCountNonzero, IdCreate, IdCross, IdCrossEntropy, IdCumulate, IdIterator, IdRemoveFirst, IdDelete, IdDensify, IdRemoveLast, IdShiftRight, IdShiftedRight, IdDifference, IdDigit, IdBitOr, IdBitOrAssign, IdShift, IdDivide, IdSplit, IdDivided, IdDot, IdDot4, IdExchange, IdDrain, IdExp, IdExp2, IdExpanded, IdExpm1, IdExtend, IdFilter, IdFinish, IdEndsWith, IdFinite, IdFlatten, IdFloor, IdFma, IdView, IdGather, IdGelu, IdHas, IdHypot, IdSink, IdInfinite, IdStartsWith, IdIntersect, IdIntersection, IdJoin, IdFind, IdTextFind, IdText, IdInvert, IdDeterminant, IdReverse, IdLayerNorm, IdLdexp, IdLerp, IdLetter, IdEdge, IdLn, IdLoad, IdLog10, IdLog1p, IdLog2, IdLength, IdCapacity, IdOrdinal, IdIndices, IdPairs, IdLeftFiber, IdRightFiber, IdCompose, IdLower, IdGreater, IdUppercase, IdMap, IdMaterialize, IdMatmul, IdMax, IdAtLeast, IdMaximum, IdMean, IdMin, IdAtMost, IdMinimum, IdLess, IdLowercase, IdModuloAssign, IdModulo, IdMultiply, IdMultiplied, IdEscape, IdReplace, IdNan, IdNegate, IdNegated, IdNamed, IdNorm, IdNormalize, IdDrop, IdAll, IdSort, IdSorted, IdSet, IdPut, IdPower, IdTake, IdFirst, IdTopK, IdStart, IdAny, IdRank, IdTrim, IdReduce, IdRelu, IdFindMatching, IdBisect, IdCommuta, IdPosition, IdInsere, IdFill, IdReshape, IdRmsNorm, IdRope, IdRopeHalf, IdRound, IdSlice, IdShape, IdSigmoid, IdSign, IdSilu, IdSin, IdSinCos, IdSinh, IdShiftLeft, IdShiftedLeft, IdLogSumExp, IdSoftmax, IdSoftmaxCausal, IdSpace, IdRsqrt, IdSqrt, IdStore, IdSubset, IdSubseteq, IdSubtracted, IdSubtract, IdSum, IdSupset, IdSupseteq, IdDifferenceSymmetric, IdTan, IdTanh, IdEnd, IdTranspose, IdPermute, IdConcat, IdTruncate, IdTakeLast, IdLast, IdUnion, IdUnionShared, IdUpper, IdIsEmpty, IdValues]
+}
+
+@ public
+fn intrinsic_id_canonical_key(IntrinsicId id) → string {
+    let string ∪ none p0 ← id_key_part_0(id)
+
+    if p0 ⊭ none then return p0
+
+    let string ∪ none p1 ← id_key_part_1(id)
+
+    if p1 ⊭ none then return p1
+
+    let string ∪ none p2 ← id_key_part_2(id)
+
+    if p2 ⊭ none then return p2
+
+    let string ∪ none p3 ← id_key_part_3(id)
+
+    if p3 ⊭ none then return p3
+
+    let string ∪ none p4 ← id_key_part_4(id)
+
+    if p4 ⊭ none then return p4
+
+    let string ∪ none p5 ← id_key_part_5(id)
+
+    if p5 ⊭ none then return p5
+
+    let string ∪ none p6 ← id_key_part_6(id)
+
+    if p6 ⊭ none then return p6
+
+    let string ∪ none p7 ← id_key_part_7(id)
+
+    if p7 ⊭ none then return p7
+
+    let string ∪ none p8 ← id_key_part_8(id)
+
+    if p8 ⊭ none then return p8
+
+    let string ∪ none p9 ← id_key_part_9(id)
+
+    if p9 ⊭ none then return p9
+
+    let string ∪ none p10 ← id_key_part_10(id)
+
+    if p10 ⊭ none then return p10
+
+    let string ∪ none p11 ← id_key_part_11(id)
+
+    if p11 ⊭ none then return p11
+
+    return ""
+}
+
+@ public
+fn intrinsic_id_from_canonical_key(IntrinsicRegistry reg, string key) → IntrinsicId ∪ none {
+    return reg.id_by_key.get(key)
+}
+
+@ public
+fn registry_register_alias(mut IntrinsicRegistry reg, string spelling, string canonical_key) → void {
+    reg.alias_to_canonical[spelling] ← canonical_key
+}
+
+@ public
+fn registry_resolve_canonical_key(IntrinsicRegistry reg, string spelling) → string ∪ none {
+    if reg.id_by_key.has(spelling) then return spelling
+
+    return reg.alias_to_canonical.get(spelling)
+}
+
+# --- Receiver catalog seeding (447 rows across 24 families) ---
+
+fn seed_ascii_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvAscii, "accipe", IdGet, [ParamIntIndex], RetOptionAsciiOne, MirCollection, "Index")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvAscii, canonical_name ← "apud", id ← IdAt, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetAsciiOne, mir_kind ← MirCollection, mir_op_name ← "Index", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvAscii, "cursor", IdIterator, [], RetCursorAsciiOne, MirCollection, "CordCursor")
+    add_plain(mut reg, RecvAscii, "prospectus_octetorum", IdTextBytes, [], RetTextBytesView, MirTextBytesView, "")
+}
+
+fn seed_atomic_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvAtomic, "compare_exchange", IdCompareExchange, [ParamAtomicElement, ParamAtomicElement], RetBool, MirAtomic, "CompareExchange")
+    add_plain(mut reg, RecvAtomic, "exchange", IdExchange, [ParamAtomicElement], RetInner, MirAtomic, "Exchange")
+    add_plain(mut reg, RecvAtomic, "load", IdLoad, [], RetInner, MirAtomic, "Load")
+    add_plain(mut reg, RecvAtomic, "store", IdStore, [ParamAtomicElement], RetVoid, MirAtomic, "Store")
+}
+
+fn seed_complex_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvComplex, "conj", IdConj, [], RetSameAsReceiver, MirComplex, "Conj")
+    add_plain(mut reg, RecvComplex, "abs", IdAbs, [], RetInner, MirComplex, "Abs")
+    add_plain(mut reg, RecvComplex, "norm", IdNorm, [], RetInner, MirComplex, "Abs")
+    add_plain(mut reg, RecvComplex, "exp", IdExp, [], RetSameAsReceiver, MirComplex, "Exp")
+    add_plain(mut reg, RecvComplex, "ln", IdLn, [], RetSameAsReceiver, MirComplex, "Ln")
+    add_plain(mut reg, RecvComplex, "sqrt", IdSqrt, [], RetSameAsReceiver, MirComplex, "Sqrt")
+    add_plain(mut reg, RecvComplex, "sin", IdSin, [], RetSameAsReceiver, MirComplex, "Sin")
+    add_plain(mut reg, RecvComplex, "cos", IdCos, [], RetSameAsReceiver, MirComplex, "Cos")
+}
+
+fn seed_decimal_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvDecimal, "sqrt", IdSqrt, [], RetSameAsReceiver, MirScalarMath, "Sqrt")
+}
+
+fn seed_float_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvFloat, "approximata", IdApprox, [ParamInner, ParamInner], RetBool, MirCollection, "Approximate")
+    add_plain(mut reg, RecvFloat, "finite", IdFinite, [], RetBool, MirFloatClass, "Finite")
+    add_plain(mut reg, RecvFloat, "infinite", IdInfinite, [], RetBool, MirFloatClass, "Infinite")
+    add_plain(mut reg, RecvFloat, "nan", IdNan, [], RetBool, MirFloatClass, "Nan")
+    add_plain(mut reg, RecvFloat, "floor", IdFloor, [], RetIntFromFloat, MirCollection, "Floor")
+    add_plain(mut reg, RecvFloat, "round", IdRound, [], RetIntFromFloat, MirCollection, "Round")
+    add_plain(mut reg, RecvFloat, "ceiling", IdCeiling, [], RetIntFromFloat, MirCollection, "Ceiling")
+    add_plain(mut reg, RecvFloat, "truncate", IdTruncate, [], RetIntFromFloat, MirCollection, "Truncate")
+    add_plain(mut reg, RecvFloat, "sqrt", IdSqrt, [], RetSameAsReceiver, MirScalarMath, "Sqrt")
+    add_plain(mut reg, RecvFloat, "rsqrt", IdRsqrt, [], RetSameAsReceiver, MirScalarMath, "Rsqrt")
+    add_plain(mut reg, RecvFloat, "cbrt", IdCbrt, [], RetSameAsReceiver, MirScalarMath, "Cbrt")
+    add_plain(mut reg, RecvFloat, "exp", IdExp, [], RetSameAsReceiver, MirScalarMath, "Exp")
+    add_plain(mut reg, RecvFloat, "ln", IdLn, [], RetSameAsReceiver, MirScalarMath, "Ln")
+    add_plain(mut reg, RecvFloat, "log10", IdLog10, [], RetSameAsReceiver, MirScalarMath, "Log10")
+    add_plain(mut reg, RecvFloat, "sin", IdSin, [], RetSameAsReceiver, MirScalarMath, "Sin")
+    add_plain(mut reg, RecvFloat, "sincos", IdSinCos, [], RetSinCosPair, MirCodegenOnly, "")
+    add_plain(mut reg, RecvFloat, "cos", IdCos, [], RetSameAsReceiver, MirScalarMath, "Cos")
+    add_plain(mut reg, RecvFloat, "tan", IdTan, [], RetSameAsReceiver, MirScalarMath, "Tan")
+    add_plain(mut reg, RecvFloat, "atan2", IdAtan2, [ParamInner], RetSameAsReceiver, MirCollection, "Atan2")
+    add_plain(mut reg, RecvFloat, "hypot", IdHypot, [ParamInner], RetSameAsReceiver, MirCollection, "Hypot")
+    add_plain(mut reg, RecvFloat, "asin", IdAsin, [], RetSameAsReceiver, MirScalarMath, "Asin")
+    add_plain(mut reg, RecvFloat, "acos", IdAcos, [], RetSameAsReceiver, MirScalarMath, "Acos")
+    add_plain(mut reg, RecvFloat, "atan", IdAtan, [], RetSameAsReceiver, MirScalarMath, "Atan")
+    add_plain(mut reg, RecvFloat, "sinh", IdSinh, [], RetSameAsReceiver, MirScalarMath, "Sinh")
+    add_plain(mut reg, RecvFloat, "cosh", IdCosh, [], RetSameAsReceiver, MirScalarMath, "Cosh")
+    add_plain(mut reg, RecvFloat, "tanh", IdTanh, [], RetSameAsReceiver, MirScalarMath, "Tanh")
+    add_plain(mut reg, RecvFloat, "asinh", IdAsinh, [], RetSameAsReceiver, MirScalarMath, "Asinh")
+    add_plain(mut reg, RecvFloat, "acosh", IdAcosh, [], RetSameAsReceiver, MirScalarMath, "Acosh")
+    add_plain(mut reg, RecvFloat, "atanh", IdAtanh, [], RetSameAsReceiver, MirScalarMath, "Atanh")
+    add_plain(mut reg, RecvFloat, "exp2", IdExp2, [], RetSameAsReceiver, MirScalarMath, "Exp2")
+    add_plain(mut reg, RecvFloat, "log2", IdLog2, [], RetSameAsReceiver, MirScalarMath, "Log2")
+    add_plain(mut reg, RecvFloat, "expm1", IdExpm1, [], RetSameAsReceiver, MirScalarMath, "Expm1")
+    add_plain(mut reg, RecvFloat, "log1p", IdLog1p, [], RetSameAsReceiver, MirScalarMath, "Log1p")
+    add_plain(mut reg, RecvFloat, "ldexp", IdLdexp, [ParamLdexpExponent], RetSameAsReceiver, MirCollection, "Ldexp")
+    add_plain(mut reg, RecvFloat, "fma", IdFma, [ParamInner, ParamInner], RetSameAsReceiver, MirCollection, "Fma")
+    add_plain(mut reg, RecvFloat, "sigmoid", IdSigmoid, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvFloat, "gelu", IdGelu, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvFloat, "silu", IdSilu, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvFloat, "detach", IdDetach, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvFloat, "lerp", IdLerp, [ParamInner, ParamInner], RetSameAsReceiver, MirCodegenOnly, "")
+}
+
+fn seed_heap_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvHeap, "inice", IdHeapPush, [ParamInner], RetVoid, MirCollection, "HeapPush")
+    add_plain(mut reg, RecvHeap, "exime", IdHeapPop, [], RetOptionInner, MirCollection, "HeapPop")
+    add_plain(mut reg, RecvHeap, "inspice", IdHeapPeek, [], RetOptionInner, MirCollection, "HeapPeek")
+    add_plain(mut reg, RecvHeap, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+    add_plain(mut reg, RecvHeap, "inanis", IdHeapIsEmpty, [], RetBool, MirCollection, "IsEmpty")
+}
+
+fn seed_list_rows(mut IntrinsicRegistry reg) → void {
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "argsort", id ← IdArgsort, generics ← [gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "ascendens" })], valid_via_words ← ["ascendens", "descendens"], arg_count ← 0, params ← [], return_kind ← RetArrayInt, mir_kind ← MirCollection, mir_op_name ← "Argsort", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "topk", id ← IdTopK, generics ← [gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "descendens" })], valid_via_words ← ["ascendens", "descendens"], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetTopKPair, mir_kind ← MirCollection, mir_op_name ← "TopK", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvList, "accipe", IdGet, [ParamIntIndex], RetOptionInner, MirCollection, "Index")
+    add_plain(mut reg, RecvList, "addita", IdAdded, [ParamInner], RetArrayInner, MirCollection, "AppendImmutable")
+    add_plain(mut reg, RecvList, "appende", IdAppend, [ParamInner], RetVoid, MirCollection, "Append")
+    add_plain(mut reg, RecvList, "immerge", IdSink, [ParamInner], RetVoid, MirCollection, "Append")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "apud", id ← IdAt, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetInner, mir_kind ← MirCollection, mir_op_name ← "Index", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvList, "argmaxima", IdArgmax, [], RetOptionInt, MirCollection, "ArgMax")
+    add_plain(mut reg, RecvList, "argminima", IdArgmin, [], RetOptionInt, MirCollection, "ArgMin")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "biseca", id ← IdBisect, generics ← [gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "inferior" })], valid_via_words ← ["inferior", "superior"], arg_count ← 1, params ← [ParamInner], return_kind ← RetInt, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvList, "continet", IdContains, [ParamInner], RetBool, MirCollection, "Contains")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "commuta", id ← IdCommuta, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamIntIndex, ParamIntIndex], return_kind ← RetVoid, mir_kind ← MirListSwap, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvList, "cumulata", IdCumulate, [ParamReducer, ParamAccumulator], RetReducerArray, MirHigherOrderScan, "")
+    add_plain(mut reg, RecvList, "decapita", IdRemoveFirst, [], RetOptionInner, MirCollection, "RemoveFirst")
+    add_plain(mut reg, RecvList, "filtrata", IdFilter, [ParamPredicate], RetArrayInner, MirHigherOrderFilter, "")
+    add_plain(mut reg, RecvList, "reperta", IdFindMatching, [ParamPredicate], RetOptionInner, MirHigherOrderFind, "")
+    add_plain(mut reg, RecvList, "positio", IdPosition, [ParamPredicate], RetOptionInt, MirHigherOrderPosition, "")
+    add_plain(mut reg, RecvList, "extende", IdExtend, [ParamElementArray], RetVoid, MirListExtend, "")
+    add_plain(mut reg, RecvList, "conglutina", IdJoin, [ParamString], RetString, MirCollection, "Join")
+    add_plain(mut reg, RecvList, "inversa", IdInvert, [], RetArrayInner, MirCollection, "Reverse")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "insere", id ← IdInsere, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamIntIndex, ParamInner], return_kind ← RetVoid, mir_kind ← MirListInsert, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvList, "inverte", IdReverse, [], RetVoid, MirCollection, "ReverseInPlace")
+    add_plain(mut reg, RecvList, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+    add_plain(mut reg, RecvList, "maximus", IdMaximum, [ParamInner], RetSameAsReceiver, MirCollection, "Maximum")
+    add_plain(mut reg, RecvList, "minimus", IdMinimum, [ParamInner], RetSameAsReceiver, MirCollection, "Minimum")
+    add_plain(mut reg, RecvList, "mappata", IdMap, [ParamMapper], RetMapperArray, MirHigherOrderMap, "")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "omissa", id ← IdDrop, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetArrayInner, mir_kind ← MirCollection, mir_op_name ← "DropFirst", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvList, "omnia", IdAll, [ParamPredicate], RetBool, MirHigherOrderAll, "")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "ordina", id ← IdSort, generics ← [gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "ascendens" })], valid_via_words ← ["ascendens", "descendens"], arg_count ← 0, params ← [], return_kind ← RetVoid, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "ordina", id ← IdSort, generics ← [gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "ascendens" })], valid_via_words ← ["ascendens", "descendens"], arg_count ← 1, params ← [ParamMapper], return_kind ← RetVoid, mir_kind ← MirHigherOrderSortBy, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "ordinata", id ← IdSorted, generics ← [gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "ascendens" })], valid_via_words ← ["ascendens", "descendens"], arg_count ← 0, params ← [], return_kind ← RetArrayInner, mir_kind ← MirCollection, mir_op_name ← "Sort", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "ordinata", id ← IdSorted, generics ← [gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "ascendens" })], valid_via_words ← ["ascendens", "descendens"], arg_count ← 1, params ← [ParamMapper], return_kind ← RetArrayInner, mir_kind ← MirHigherOrderSortBy, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "prima", id ← IdTake, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetArrayInner, mir_kind ← MirCollection, mir_op_name ← "Take", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvList, "primus", IdFirst, [], RetOptionInner, MirCollection, "First")
+    add_plain(mut reg, RecvList, "quilibet", IdAny, [ParamPredicate], RetBool, MirHigherOrderAny, "")
+    add_plain(mut reg, RecvList, "reducta", IdReduce, [ParamReducer, ParamAccumulator], RetReducerInfer, MirHigherOrderReduce, "")
+    add_plain(mut reg, RecvList, "detrahe", IdRemoveLast, [], RetOptionInner, MirCollection, "RemoveLast")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "sectio", id ← IdSlice, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamIntIndex, ParamIntIndex], return_kind ← RetArrayInner, mir_kind ← MirCollection, mir_op_name ← "Slice", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "sectio", id ← IdSlice, generics ← [gparam("N", SortSize, variant DefaultNone)], valid_via_words ← [], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetSameAsReceiver, mir_kind ← MirByteSliceView, mir_op_name ← "", missing_generic_issue ← "slice_view_size_required", excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvList, "summa", IdSum, [], RetNumericSum, MirCollection, "Sum")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvList, canonical_name ← "ultima", id ← IdTakeLast, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetArrayInner, mir_kind ← MirCollection, mir_op_name ← "TakeLast", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvList, "ultimus", IdLast, [], RetOptionInner, MirCollection, "Last")
+    add_plain(mut reg, RecvList, "vacua", IdIsEmpty, [], RetBool, MirCollection, "IsEmpty")
+}
+
+fn seed_map_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvMap, "accipe", IdGet, [ParamKey], RetOptionValue, MirCollection, "Index")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvMap, canonical_name ← "apud", id ← IdAt, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamKey], return_kind ← RetValue, mir_kind ← MirCollection, mir_op_name ← "Index", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvMap, "claves", IdKeys, [], RetArrayKey, MirCollection, "Keys")
+    add_plain(mut reg, RecvMap, "dele", IdDelete, [ParamKey], RetBool, MirCollection, "Delete")
+    add_plain(mut reg, RecvMap, "habet", IdHas, [ParamKey], RetBool, MirCollection, "Contains")
+    add_plain(mut reg, RecvMap, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+    add_plain(mut reg, RecvMap, "pone", IdPut, [ParamKey, ParamValue], RetVoid, MirCollection, "Put")
+    add_plain(mut reg, RecvMap, "vacua", IdIsEmpty, [], RetBool, MirCollection, "IsEmpty")
+    add_plain(mut reg, RecvMap, "valores", IdValues, [], RetArrayValue, MirCollection, "Values")
+}
+
+fn seed_match_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvMatch, "inventum", IdText, [], RetString, MirCollection, "MatchText")
+    add_plain(mut reg, RecvMatch, "principium", IdStart, [], RetInt, MirCollection, "MatchStart")
+    add_plain(mut reg, RecvMatch, "terminus", IdEnd, [], RetInt, MirCollection, "MatchEnd")
+    add_plain(mut reg, RecvMatch, "coetus", IdGroup, [ParamIntIndex], RetOptionString, MirCollection, "MatchGroup")
+    add_plain(mut reg, RecvMatch, "nominatus", IdNamed, [ParamString], RetOptionString, MirCollection, "MatchNamed")
+}
+
+fn seed_matrix_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvMatrix, "scaled", IdScaled, [ParamTensorPeer], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "scaled", IdScaled, [ParamTensorPeer, ParamTensorPeer], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "addita", IdAdded, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "subtracta", IdSubtracted, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "multiplicata", IdMultiplied, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "divisa", IdDivided, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "matmul", IdMatmul, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "applica", IdApply, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "inversa", IdInvert, [], RetOptionReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "determinans", IdDeterminant, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "transpose", IdTranspose, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "eq", IdEq, [ParamTensorPeer], RetShapedBoolMask, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "neq", IdNeq, [ParamTensorPeer], RetShapedBoolMask, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "below", IdBelow, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "beloweq", IdBelowEq, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "above", IdAbove, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "aboveeq", IdAboveEq, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "maximus", IdMaximum, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "minimus", IdMinimum, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "lerp", IdLerp, [ParamReceiverSelf, ParamInner], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvMatrix, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+    add_plain(mut reg, RecvMatrix, "accipe", IdGet, [ParamIntArray], RetOptionInner, MirCollection, "TensorGet")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvMatrix, canonical_name ← "apud", id ← IdAt, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamIntArray], return_kind ← RetInner, mir_kind ← MirCollection, mir_op_name ← "TensorGet", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← 0, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvMatrix, canonical_name ← "ponde", id ← IdSet, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamIntArray, ParamInner], return_kind ← RetVoid, mir_kind ← MirCollection, mir_op_name ← "TensorSet", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← 0, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvMatrix, "abs", IdAbs, [], RetSameAsReceiver, MirRegisterMath, "Abs")
+    add_plain(mut reg, RecvMatrix, "sqrt", IdSqrt, [], RetSameAsReceiver, MirRegisterMath, "Sqrt")
+    add_plain(mut reg, RecvMatrix, "rsqrt", IdRsqrt, [], RetSameAsReceiver, MirRegisterMath, "Rsqrt")
+    add_plain(mut reg, RecvMatrix, "sign", IdSign, [], RetSameAsReceiver, MirRegisterMath, "Sign")
+    add_plain(mut reg, RecvMatrix, "floor", IdFloor, [], RetIntFromFloat, MirRegisterMath, "Floor")
+    add_plain(mut reg, RecvMatrix, "ceiling", IdCeiling, [], RetIntFromFloat, MirRegisterMath, "Ceiling")
+    add_plain(mut reg, RecvMatrix, "round", IdRound, [], RetIntFromFloat, MirRegisterMath, "Round")
+    add_plain(mut reg, RecvMatrix, "truncate", IdTruncate, [], RetIntFromFloat, MirRegisterMath, "Truncate")
+    add_plain(mut reg, RecvMatrix, "cbrt", IdCbrt, [], RetSameAsReceiver, MirRegisterMath, "Cbrt")
+    add_plain(mut reg, RecvMatrix, "exp", IdExp, [], RetSameAsReceiver, MirRegisterMath, "Exp")
+    add_plain(mut reg, RecvMatrix, "ln", IdLn, [], RetSameAsReceiver, MirRegisterMath, "Ln")
+    add_plain(mut reg, RecvMatrix, "log10", IdLog10, [], RetSameAsReceiver, MirRegisterMath, "Log10")
+    add_plain(mut reg, RecvMatrix, "sin", IdSin, [], RetSameAsReceiver, MirRegisterMath, "Sin")
+    add_plain(mut reg, RecvMatrix, "cos", IdCos, [], RetSameAsReceiver, MirRegisterMath, "Cos")
+    add_plain(mut reg, RecvMatrix, "tan", IdTan, [], RetSameAsReceiver, MirRegisterMath, "Tan")
+    add_plain(mut reg, RecvMatrix, "asin", IdAsin, [], RetSameAsReceiver, MirRegisterMath, "Asin")
+    add_plain(mut reg, RecvMatrix, "acos", IdAcos, [], RetSameAsReceiver, MirRegisterMath, "Acos")
+    add_plain(mut reg, RecvMatrix, "atan", IdAtan, [], RetSameAsReceiver, MirRegisterMath, "Atan")
+    add_plain(mut reg, RecvMatrix, "sinh", IdSinh, [], RetSameAsReceiver, MirRegisterMath, "Sinh")
+    add_plain(mut reg, RecvMatrix, "cosh", IdCosh, [], RetSameAsReceiver, MirRegisterMath, "Cosh")
+    add_plain(mut reg, RecvMatrix, "tanh", IdTanh, [], RetSameAsReceiver, MirRegisterMath, "Tanh")
+    add_plain(mut reg, RecvMatrix, "asinh", IdAsinh, [], RetSameAsReceiver, MirRegisterMath, "Asinh")
+    add_plain(mut reg, RecvMatrix, "acosh", IdAcosh, [], RetSameAsReceiver, MirRegisterMath, "Acosh")
+    add_plain(mut reg, RecvMatrix, "atanh", IdAtanh, [], RetSameAsReceiver, MirRegisterMath, "Atanh")
+    add_plain(mut reg, RecvMatrix, "exp2", IdExp2, [], RetSameAsReceiver, MirRegisterMath, "Exp2")
+    add_plain(mut reg, RecvMatrix, "log2", IdLog2, [], RetSameAsReceiver, MirRegisterMath, "Log2")
+    add_plain(mut reg, RecvMatrix, "expm1", IdExpm1, [], RetSameAsReceiver, MirRegisterMath, "Expm1")
+    add_plain(mut reg, RecvMatrix, "log1p", IdLog1p, [], RetSameAsReceiver, MirRegisterMath, "Log1p")
+    add_plain(mut reg, RecvMatrix, "ldexp", IdLdexp, [ParamLdexpExponent], RetSameAsReceiver, MirCollection, "Ldexp")
+    add_plain(mut reg, RecvMatrix, "fma", IdFma, [ParamReceiverSelf, ParamReceiverSelf], RetSameAsReceiver, MirCollection, "Fma")
+}
+
+fn seed_numeric_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvNumeric, "abs", IdAbs, [], RetSameAsReceiver, MirCollection, "Absolute")
+    add_plain(mut reg, RecvNumeric, "addita", IdAdded, [ParamInner], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "adde", IdAdd, [ParamInner], RetVoid, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "alterna", IdFlip, [ParamInner], RetVoid, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "alternata", IdFlipped, [ParamInner], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "complementa", IdComplement, [], RetVoid, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "complementata", IdComplemented, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "coniuncta", IdBitAnd, [ParamInner], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "coniunge", IdBitAndAssign, [ParamInner], RetVoid, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "disiuncta", IdBitOr, [ParamInner], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "disiunge", IdBitOrAssign, [ParamInner], RetVoid, MirCodegenOnly, "")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvNumeric, canonical_name ← "dextra", id ← IdShiftRight, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamInner], return_kind ← RetVoid, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvNumeric, canonical_name ← "dextrata", id ← IdShiftedRight, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamInner], return_kind ← RetSameAsReceiver, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvNumeric, canonical_name ← "divida", id ← IdDivide, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamInner], return_kind ← RetVoid, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvNumeric, canonical_name ← "divisa", id ← IdDivided, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamInner], return_kind ← RetSameAsReceiver, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvNumeric, "maior", IdGreater, [ParamInner], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "maxime", IdAtLeast, [ParamInner], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "maximus", IdMaximum, [ParamInner], RetSameAsReceiver, MirCollection, "Maximum")
+    add_plain(mut reg, RecvNumeric, "minime", IdAtMost, [ParamInner], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "minimus", IdMinimum, [ParamInner], RetSameAsReceiver, MirCollection, "Minimum")
+    add_plain(mut reg, RecvNumeric, "minor", IdLess, [ParamInner], RetBool, MirCodegenOnly, "")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvNumeric, canonical_name ← "modula", id ← IdModuloAssign, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamInner], return_kind ← RetVoid, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvNumeric, canonical_name ← "modulata", id ← IdModulo, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamInner], return_kind ← RetSameAsReceiver, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvNumeric, "multiplica", IdMultiply, [ParamInner], RetVoid, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "multiplicata", IdMultiplied, [ParamInner], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "nega", IdNegate, [], RetVoid, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "negativa", IdNegated, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvNumeric, canonical_name ← "power", id ← IdPower, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamInner], return_kind ← RetSameAsReceiver, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvNumeric, "sign", IdSign, [], RetSameAsReceiver, MirCollection, "Signum")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvNumeric, canonical_name ← "sinistra", id ← IdShiftLeft, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamInner], return_kind ← RetVoid, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvNumeric, canonical_name ← "sinistrata", id ← IdShiftedLeft, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamInner], return_kind ← RetSameAsReceiver, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvNumeric, "subtrahe", IdSubtract, [ParamInner], RetVoid, MirCodegenOnly, "")
+    add_plain(mut reg, RecvNumeric, "subtracta", IdSubtracted, [ParamInner], RetSameAsReceiver, MirCodegenOnly, "")
+}
+
+fn seed_point_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvPoint, "ordinalis", IdOrdinal, [], RetInt, MirCodegenOnly, "")
+    add_plain(mut reg, RecvPoint, "indices", IdIndices, [], RetArrayInner, MirCodegenOnly, "")
+    add_plain(mut reg, RecvPoint, "conversa", IdConverse, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvPoint, "unio", IdUnion, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvPoint, "intersectio", IdIntersection, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvPoint, "differentia", IdDifference, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvPoint, "paria", IdPairs, [], RetRelationPairs, MirCodegenOnly, "")
+    add_plain(mut reg, RecvPoint, "fibra_sinistra", IdLeftFiber, [ParamSpacePoint], RetRelationFiber, MirCodegenOnly, "")
+    add_plain(mut reg, RecvPoint, "fibra_dextra", IdRightFiber, [ParamSpacePoint], RetRelationFiber, MirCodegenOnly, "")
+    add_plain(mut reg, RecvPoint, "compone", IdCompose, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvPoint, "power", IdPower, [ParamIntIndex], RetSameAsReceiver, MirCodegenOnly, "")
+}
+
+fn seed_queue_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvQueue, "appende", IdAppend, [ParamInner], RetVoid, MirCollection, "Append")
+    add_plain(mut reg, RecvQueue, "decapita", IdRemoveFirst, [], RetOptionInner, MirCollection, "RemoveFirst")
+    add_plain(mut reg, RecvQueue, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+}
+
+fn seed_range_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvRange, "clamp", IdClamp, [ParamReceiverSelf], RetSameAsReceiver, MirCollection, "IntervalClamp")
+    add_plain(mut reg, RecvRange, "continet", IdContains, [ParamInner], RetBool, MirCollection, "IntervalContains")
+    add_plain(mut reg, RecvRange, "inter", IdIntersect, [ParamReceiverSelf], RetOptionReceiver, MirCollection, "IntervalIntersect")
+    add_plain(mut reg, RecvRange, "union", IdUnionShared, [ParamReceiverSelf], RetOptionReceiver, MirCollection, "IntervalUnion")
+    add_plain(mut reg, RecvRange, "longitudo", IdLength, [], RetInt, MirCollection, "IntervalLength")
+    add_plain(mut reg, RecvRange, "subset", IdSubset, [ParamReceiverSelf], RetBool, MirCollection, "IsStrictSubset")
+    add_plain(mut reg, RecvRange, "subseteq", IdSubseteq, [ParamReceiverSelf], RetBool, MirCollection, "IsSubset")
+    add_plain(mut reg, RecvRange, "supset", IdSupset, [ParamReceiverSelf], RetBool, MirCollection, "IsStrictSuperset")
+    add_plain(mut reg, RecvRange, "supseteq", IdSupseteq, [ParamReceiverSelf], RetBool, MirCollection, "IsSuperset")
+}
+
+fn seed_regex_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvRegex, "consentit", IdMatches, [ParamString], RetBool, MirCollection, "RegexMatches")
+    add_plain(mut reg, RecvRegex, "inventa", IdFind, [ParamString], RetOptionMatch, MirCollection, "RegexFind")
+    add_plain(mut reg, RecvRegex, "collecta", IdFindAll, [ParamString], RetMatchArray, MirCollection, "RegexFindAll")
+    add_plain(mut reg, RecvRegex, "divide", IdSplit, [ParamString], RetStringArray, MirCollection, "RegexSplit")
+    add_plain(mut reg, RecvRegex, "muta", IdReplace, [ParamString, ParamStringOrReplacer], RetString, MirCollection, "RegexReplace")
+}
+
+fn seed_scalartext_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvScalarText, "digit", IdDigit, [], RetBool, MirCharClass, "Digit")
+    add_plain(mut reg, RecvScalarText, "letter", IdLetter, [], RetBool, MirCharClass, "Letter")
+    add_plain(mut reg, RecvScalarText, "space", IdSpace, [], RetBool, MirCharClass, "Space")
+    add_plain(mut reg, RecvScalarText, "upper", IdUpper, [], RetBool, MirCharClass, "Upper")
+    add_plain(mut reg, RecvScalarText, "lower", IdLower, [], RetBool, MirCharClass, "Lower")
+    add_plain(mut reg, RecvScalarText, "control", IdControl, [], RetBool, MirCharClass, "Control")
+    add_plain(mut reg, RecvScalarText, "ascii", IdAscii, [], RetBool, MirCharClass, "Ascii")
+}
+
+fn seed_set_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvSet, "adde", IdAdd, [ParamInner], RetVoid, MirCollection, "Append")
+    add_plain(mut reg, RecvSet, "immerge", IdSink, [ParamInner], RetVoid, MirCollection, "Append")
+    add_plain(mut reg, RecvSet, "dele", IdDelete, [ParamInner], RetBool, MirCollection, "Delete")
+    add_plain(mut reg, RecvSet, "differentia", IdDifference, [ParamSetInner], RetSetInner, MirCollection, "Difference")
+    add_plain(mut reg, RecvSet, "filtrata", IdFilter, [ParamPredicate], RetSetInner, MirHigherOrderFilter, "")
+    add_plain(mut reg, RecvSet, "habet", IdHas, [ParamInner], RetBool, MirCollection, "Contains")
+    add_plain(mut reg, RecvSet, "intersectio", IdIntersection, [ParamSetInner], RetSetInner, MirCollection, "Intersection")
+    add_plain(mut reg, RecvSet, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+    add_plain(mut reg, RecvSet, "mappata", IdMap, [ParamMapper], RetMapperSet, MirHigherOrderMap, "")
+    add_plain(mut reg, RecvSet, "subset", IdSubset, [ParamSetInner], RetBool, MirCollection, "IsStrictSubset")
+    add_plain(mut reg, RecvSet, "subseteq", IdSubseteq, [ParamSetInner], RetBool, MirCollection, "IsSubset")
+    add_plain(mut reg, RecvSet, "supset", IdSupset, [ParamSetInner], RetBool, MirCollection, "IsStrictSuperset")
+    add_plain(mut reg, RecvSet, "supseteq", IdSupseteq, [ParamSetInner], RetBool, MirCollection, "IsSuperset")
+    add_plain(mut reg, RecvSet, "symmetrica", IdDifferenceSymmetric, [ParamSetInner], RetSetInner, MirCollection, "SymmetricDifference")
+    add_plain(mut reg, RecvSet, "unio", IdUnion, [ParamSetInner], RetSetInner, MirCollection, "Union")
+    add_plain(mut reg, RecvSet, "vacua", IdIsEmpty, [], RetBool, MirCollection, "IsEmpty")
+}
+
+fn seed_space_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvSpace, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+    add_plain(mut reg, RecvSpace, "rank", IdRank, [], RetInt, MirCollection, "TensorRank")
+    add_plain(mut reg, RecvSpace, "shape", IdShape, [], RetArrayInner, MirCollection, "TensorShape")
+    add_plain(mut reg, RecvSpace, "capacitas", IdCapacity, [], RetInt, MirCodegenOnly, "")
+    add_plain(mut reg, RecvSpace, "ordinalis", IdOrdinal, [ParamSpacePoint], RetInt, MirCodegenOnly, "")
+    add_plain(mut reg, RecvSpace, "indices", IdIndices, [ParamSpacePoint], RetArrayInner, MirCodegenOnly, "")
+}
+
+fn seed_sparse_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvSparse, "accipe", IdGet, [ParamIntArray], RetInner, MirCollection, "SparseGet")
+    add_plain(mut reg, RecvSparse, "densata", IdDensify, [], RetDenseFromSparse, MirCollection, "SparseDensify")
+    add_plain(mut reg, RecvSparse, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+    add_plain(mut reg, RecvSparse, "shape", IdShape, [], RetArrayInner, MirCollection, "TensorShape")
+    add_plain(mut reg, RecvSparse, "count_nonzero", IdCountNonzero, [], RetInt, MirCollection, "SparseNonzeroCount")
+    add_plain(mut reg, RecvSparse, "ponde", IdSet, [ParamIntArray, ParamInner], RetVoid, MirCollection, "SparseSet")
+}
+
+fn seed_stack_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvStack, "appende", IdAppend, [ParamInner], RetVoid, MirCollection, "Append")
+    add_plain(mut reg, RecvStack, "detrahe", IdRemoveLast, [], RetOptionInner, MirCollection, "RemoveLast")
+    add_plain(mut reg, RecvStack, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+}
+
+fn seed_string_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvString, "prospectus_octetorum", IdTextBytes, [], RetTextBytesView, MirTextBytesView, "")
+    add_plain(mut reg, RecvString, "accipe", IdGet, [ParamIntIndex], RetOptionStringOne, MirCollection, "Index")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvString, canonical_name ← "apud", id ← IdAt, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetStringOne, mir_kind ← MirCollection, mir_op_name ← "Index", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvString, "continet", IdContains, [ParamString], RetBool, MirCollection, "Contains")
+    add_plain(mut reg, RecvString, "cursor", IdIterator, [], RetCursorStringOne, MirCollection, "CordCursor")
+    add_plain(mut reg, RecvString, "divide", IdSplit, [ParamString], RetStringArray, MirCollection, "Split")
+    add_plain(mut reg, RecvString, "finis", IdEndsWith, [ParamString], RetBool, MirCollection, "EndsWith")
+    add_plain(mut reg, RecvString, "initium", IdStartsWith, [ParamString], RetBool, MirCollection, "StartsWith")
+    add_plain(mut reg, RecvString, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+    add_plain(mut reg, RecvString, "maiuscula", IdUppercase, [], RetString, MirCollection, "Uppercase")
+    add_plain(mut reg, RecvString, "minuscula", IdLowercase, [], RetString, MirCollection, "Lowercase")
+    add_plain(mut reg, RecvString, "munita", IdEscape, [], RetString, MirCollection, "TextEscape")
+    add_plain(mut reg, RecvString, "muta", IdReplace, [ParamString, ParamString], RetString, MirCollection, "Replace")
+    add_plain(mut reg, RecvString, "recide", IdTrim, [], RetString, MirCollection, "Trim")
+    add_plain(mut reg, RecvString, "reperi", IdTextFind, [ParamString], RetOptionTextIndex, MirCollection, "Find")
+    add_plain(mut reg, RecvString, "reperi", IdTextFind, [ParamString, ParamIntIndex], RetOptionTextIndex, MirCollection, "Find")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvString, canonical_name ← "sectio", id ← IdSlice, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamIntIndex, ParamIntIndex], return_kind ← RetString, mir_kind ← MirCollection, mir_op_name ← "Slice", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvString, "vacua", IdIsEmpty, [], RetBool, MirCollection, "IsEmpty")
+}
+
+fn seed_tensor_rows(mut IntrinsicRegistry reg) → void {
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "gather", id ← IdGather, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamIntIndex, ParamTensorIntegerIds], return_kind ← RetGatherShape, mir_kind ← MirCollection, mir_op_name ← "TensorIndexedGather", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← 0, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "scatter", id ← IdScatter, generics ← [gparam("policy", SortPolicy, variant DefaultPolicyWord { word ← "overwrite" })], valid_via_words ← ["summa", "factum", "maxima", "minima"], arg_count ← 3, params ← [ParamIntIndex, ParamTensorIntegerIds, ParamTensorPeer], return_kind ← RetSameAsReceiver, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← 0, lifecycle ← variant Active })
+    add_plain(mut reg, RecvTensor, "longitudo", IdLength, [], RetInt, MirCollection, "Length")
+    add_plain(mut reg, RecvTensor, "rank", IdRank, [], RetInt, MirCollection, "TensorRank")
+    add_plain(mut reg, RecvTensor, "norm", IdNorm, [], RetInner, MirCollection, "TensorNorm")
+    add_plain(mut reg, RecvTensor, "shape", IdShape, [], RetArrayInner, MirCollection, "TensorShape")
+    add_plain(mut reg, RecvTensor, "reshape", IdReshape, [ParamIntArray], RetSameAsReceiver, MirCollection, "TensorReshape")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "accipe", id ← IdGet, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamIntArray], return_kind ← RetInner, mir_kind ← MirCollection, mir_op_name ← "TensorGet", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← 0, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvTensor, "addita", IdAdded, [ParamTensorPeer], RetSameAsReceiver, MirCollection, "TensorAdd")
+    add_plain(mut reg, RecvTensor, "addita_bias", IdAddedBias, [ParamTensorPeer], RetSameAsReceiver, MirCollection, "TensorAdd")
+    add_plain(mut reg, RecvTensor, "subtracta", IdSubtracted, [ParamTensorPeer], RetSameAsReceiver, MirCollection, "TensorSub")
+    add_plain(mut reg, RecvTensor, "multiplicata", IdMultiplied, [ParamTensorPeer], RetSameAsReceiver, MirCollection, "TensorMul")
+    add_plain(mut reg, RecvTensor, "divisa", IdDivided, [ParamTensorPeer], RetSameAsReceiver, MirCollection, "TensorDiv")
+    add_plain(mut reg, RecvTensor, "nega", IdNegate, [], RetSameAsReceiver, MirCollection, "TensorNeg")
+    add_plain(mut reg, RecvTensor, "matmul", IdMatmul, [ParamTensorMatmulPeer], RetSameAsReceiver, MirCollection, "TensorMatMul")
+    add_plain(mut reg, RecvTensor, "maximus", IdMaximum, [ParamInner], RetSameAsReceiver, MirCollection, "Maximum")
+    add_plain(mut reg, RecvTensor, "minimus", IdMinimum, [ParamInner], RetSameAsReceiver, MirCollection, "Minimum")
+    add_plain(mut reg, RecvTensor, "summa", IdSum, [], RetNumericSum, MirCollection, "Sum")
+    add_plain(mut reg, RecvTensor, "mean", IdMean, [], RetFloatFromElement, MirCollection, "TensorMean")
+    add_plain(mut reg, RecvTensor, "maxima", IdMax, [], RetOptionInner, MirCollection, "TensorMax")
+    add_plain(mut reg, RecvTensor, "minima", IdMin, [], RetOptionInner, MirCollection, "TensorMin")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "ponde", id ← IdSet, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamIntArray, ParamInner], return_kind ← RetVoid, mir_kind ← MirCollection, mir_op_name ← "TensorSet", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← 0, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvTensor, "reple", IdFill, [ParamInner], RetSameAsReceiver, MirCollection, "TensorFill")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "attention", id ← IdAttention, generics ← [gparam("mask", SortPolicy, variant DefaultPolicyWord { word ← "full" })], valid_via_words ← ["full", "causal"], arg_count ← 3, params ← [ParamTensorPeer, ParamTensorPeer, ParamInner], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorBatchedAttention", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "attention", id ← IdAttention, generics ← [gparam("mask", SortPolicy, variant DefaultPolicyWord { word ← "full" })], valid_via_words ← ["full", "causal"], arg_count ← 5, params ← [ParamTensorPeer, ParamTensorPeer, ParamInner, ParamIntIndex, ParamIntIndex], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorBatchedAttention", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "formata", id ← IdView, generics ← [gparam("T", SortType, variant DefaultNone)], valid_via_words ← [], arg_count ← 0, params ← [], return_kind ← RetGenericType, mir_kind ← MirCollection, mir_op_name ← "TensorReshape", missing_generic_issue ← "tensor_formata_complete_type_arg_required", excess_generic_issue ← null, value_arity_issue ← "tensor_formata_forbids_value_args", failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvTensor, "flatten", IdFlatten, [], RetArrayInner, MirCollection, "TensorFlatten")
+    add_plain(mut reg, RecvTensor, "gather", IdGather, [ParamTensorIndexIds], RetGatherShape, MirCollection, "TensorGather")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "rms_norm", id ← IdRmsNorm, generics ← [], valid_via_words ← [], arg_count ← 3, params ← [ParamIntIndex, ParamInner, ParamTensorPeer], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorRmsNorm", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← 0, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "rope", id ← IdRope, generics ← [gparam("dim", SortSize, variant DefaultNone), gparam("layout", SortPolicy, variant DefaultPolicyWord { word ← "interleaved" })], valid_via_words ← ["interleaved", "half"], arg_count ← 2, params ← [ParamIntIndex, ParamTensorPeer], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorRope", missing_generic_issue ← "rope_dim_required", excess_generic_issue ← "rope_generic_arity", value_arity_issue ← "rope_value_arity", failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "argsort", id ← IdArgsort, generics ← [gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "ascendens" })], valid_via_words ← ["ascendens", "descendens"], arg_count ← 0, params ← [], return_kind ← RetTensorTopkPair, mir_kind ← MirCollection, mir_op_name ← "TensorTopk", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "argsort", id ← IdArgsort, generics ← [gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "ascendens" })], valid_via_words ← ["ascendens", "descendens"], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetTensorTopkPair, mir_kind ← MirCollection, mir_op_name ← "TensorTopk", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← 0, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "topk", id ← IdTopK, generics ← [gparam("k", SortSize, variant DefaultNone), gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "descendens" })], valid_via_words ← ["ascendens", "descendens"], arg_count ← 0, params ← [], return_kind ← RetTensorTopkPair, mir_kind ← MirCollection, mir_op_name ← "TensorTopk", missing_generic_issue ← "tensor_topk_size_required", excess_generic_issue ← "tensor_topk_generic_arity", value_arity_issue ← "tensor_topk_value_arity", failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "topk", id ← IdTopK, generics ← [gparam("k", SortSize, variant DefaultNone), gparam("direction", SortPolicy, variant DefaultPolicyWord { word ← "descendens" })], valid_via_words ← ["ascendens", "descendens"], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetTensorTopkPair, mir_kind ← MirCollection, mir_op_name ← "TensorTopk", missing_generic_issue ← "tensor_topk_size_required", excess_generic_issue ← "tensor_topk_generic_arity", value_arity_issue ← "tensor_topk_value_arity", failable ← false, range_checked_arg ← null, axis_arg ← 0, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "rope_half", id ← IdRopeHalf, generics ← [gparam("dim", SortSize, variant DefaultNone)], valid_via_words ← [], arg_count ← 2, params ← [ParamIntIndex, ParamTensorPeer], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorRopeHalf", missing_generic_issue ← "rope_half_dim_required", excess_generic_issue ← "rope_half_generic_arity", value_arity_issue ← "rope_half_value_arity", failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Retired { diagnostic_code ← "E1242" } })
+    add_plain(mut reg, RecvTensor, "gelu", IdGelu, [], RetSameAsReceiver, MirCollection, "TensorGelu")
+    add_plain(mut reg, RecvTensor, "silu", IdSilu, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "sigmoid", IdSigmoid, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "detach", IdDetach, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "lerp", IdLerp, [ParamReceiverSelf, ParamInner], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "abs", IdAbs, [], RetSameAsReceiver, MirTensorMath, "Abs")
+    add_plain(mut reg, RecvTensor, "sqrt", IdSqrt, [], RetSameAsReceiver, MirTensorMath, "Sqrt")
+    add_plain(mut reg, RecvTensor, "rsqrt", IdRsqrt, [], RetSameAsReceiver, MirTensorMath, "Rsqrt")
+    add_plain(mut reg, RecvTensor, "sign", IdSign, [], RetSameAsReceiver, MirTensorMath, "Sign")
+    add_plain(mut reg, RecvTensor, "floor", IdFloor, [], RetIntFromFloat, MirTensorMath, "Floor")
+    add_plain(mut reg, RecvTensor, "ceiling", IdCeiling, [], RetIntFromFloat, MirTensorMath, "Ceiling")
+    add_plain(mut reg, RecvTensor, "round", IdRound, [], RetIntFromFloat, MirTensorMath, "Round")
+    add_plain(mut reg, RecvTensor, "truncate", IdTruncate, [], RetIntFromFloat, MirTensorMath, "Truncate")
+    add_plain(mut reg, RecvTensor, "cbrt", IdCbrt, [], RetSameAsReceiver, MirTensorMath, "Cbrt")
+    add_plain(mut reg, RecvTensor, "exp", IdExp, [], RetSameAsReceiver, MirTensorMath, "Exp")
+    add_plain(mut reg, RecvTensor, "ln", IdLn, [], RetSameAsReceiver, MirTensorMath, "Ln")
+    add_plain(mut reg, RecvTensor, "log10", IdLog10, [], RetSameAsReceiver, MirTensorMath, "Log10")
+    add_plain(mut reg, RecvTensor, "sin", IdSin, [], RetSameAsReceiver, MirTensorMath, "Sin")
+    add_plain(mut reg, RecvTensor, "cos", IdCos, [], RetSameAsReceiver, MirTensorMath, "Cos")
+    add_plain(mut reg, RecvTensor, "tan", IdTan, [], RetSameAsReceiver, MirTensorMath, "Tan")
+    add_plain(mut reg, RecvTensor, "asin", IdAsin, [], RetSameAsReceiver, MirTensorMath, "Asin")
+    add_plain(mut reg, RecvTensor, "acos", IdAcos, [], RetSameAsReceiver, MirTensorMath, "Acos")
+    add_plain(mut reg, RecvTensor, "atan", IdAtan, [], RetSameAsReceiver, MirTensorMath, "Atan")
+    add_plain(mut reg, RecvTensor, "sinh", IdSinh, [], RetSameAsReceiver, MirTensorMath, "Sinh")
+    add_plain(mut reg, RecvTensor, "cosh", IdCosh, [], RetSameAsReceiver, MirTensorMath, "Cosh")
+    add_plain(mut reg, RecvTensor, "tanh", IdTanh, [], RetSameAsReceiver, MirTensorMath, "Tanh")
+    add_plain(mut reg, RecvTensor, "asinh", IdAsinh, [], RetSameAsReceiver, MirTensorMath, "Asinh")
+    add_plain(mut reg, RecvTensor, "acosh", IdAcosh, [], RetSameAsReceiver, MirTensorMath, "Acosh")
+    add_plain(mut reg, RecvTensor, "atanh", IdAtanh, [], RetSameAsReceiver, MirTensorMath, "Atanh")
+    add_plain(mut reg, RecvTensor, "exp2", IdExp2, [], RetSameAsReceiver, MirTensorMath, "Exp2")
+    add_plain(mut reg, RecvTensor, "log2", IdLog2, [], RetSameAsReceiver, MirTensorMath, "Log2")
+    add_plain(mut reg, RecvTensor, "expm1", IdExpm1, [], RetSameAsReceiver, MirTensorMath, "Expm1")
+    add_plain(mut reg, RecvTensor, "log1p", IdLog1p, [], RetSameAsReceiver, MirTensorMath, "Log1p")
+    add_plain(mut reg, RecvTensor, "atan2", IdAtan2, [ParamReceiverSelf], RetSameAsReceiver, MirTensorMath2, "Atan2")
+    add_plain(mut reg, RecvTensor, "hypot", IdHypot, [ParamReceiverSelf], RetSameAsReceiver, MirTensorMath2, "Hypot")
+    add_plain(mut reg, RecvTensor, "ldexp", IdLdexp, [ParamLdexpExponent], RetSameAsReceiver, MirCollection, "TensorLdexp")
+    add_plain(mut reg, RecvTensor, "fma", IdFma, [ParamReceiverSelf, ParamReceiverSelf], RetSameAsReceiver, MirCollection, "TensorFma")
+    add_plain(mut reg, RecvTensor, "relu", IdRelu, [], RetSameAsReceiver, MirCollection, "TensorRelu")
+    add_plain(mut reg, RecvTensor, "cross_entropy", IdCrossEntropy, [ParamTensorPeer], RetNumericInner, MirCollection, "TensorCruxEntropia")
+    add_plain(mut reg, RecvTensor, "cross_entropy", IdCrossEntropy, [ParamTensorPeer, ParamTensorPeer], RetNumericInner, MirCollection, "TensorCruxEntropiaInteger")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "logsumexp", id ← IdLogSumExp, generics ← [], valid_via_words ← [], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorLogSumExp", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← 0, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "softmax", id ← IdSoftmax, generics ← [gparam("mask", SortPolicy, variant DefaultPolicyWord { word ← "full" })], valid_via_words ← ["full", "causal"], arg_count ← 0, params ← [], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorSoftmax", missing_generic_issue ← null, excess_generic_issue ← "softmax_generic_arity", value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "softmax_causal", id ← IdSoftmaxCausal, generics ← [], valid_via_words ← [], arg_count ← 0, params ← [], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorCausalMaskedSoftmax", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Retired { diagnostic_code ← "E1257" } })
+    add_plain(mut reg, RecvTensor, "eq", IdEq, [ParamTensorPeer], RetShapedBoolMask, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "neq", IdNeq, [ParamTensorPeer], RetShapedBoolMask, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "below", IdBelow, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "beloweq", IdBelowEq, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "above", IdAbove, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "aboveeq", IdAboveEq, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "transpose", IdTranspose, [], RetSameAsReceiver, MirCollection, "TensorTranspose")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "transpose", id ← IdTranspose, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamIntIndex, ParamIntIndex], return_kind ← RetSameAsReceiver, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← 0, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "permute", id ← IdPermute, generics ← [gparam("T", SortType, variant DefaultNone)], valid_via_words ← [], arg_count ← 0, params ← [], return_kind ← RetGenericType, mir_kind ← MirCodegenOnly, mir_op_name ← "", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvTensor, "routed", IdRouted, [ParamTensorPeer, ParamTensorPeer, ParamTensorPeer], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "scaled", IdScaled, [ParamTensorPeer], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvTensor, "scaled", IdScaled, [ParamTensorPeer, ParamTensorPeer], RetSameAsReceiver, MirCodegenOnly, "")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "layer_norm", id ← IdLayerNorm, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamIntIndex, ParamInner], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorLayerNorm", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← 0, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "layer_norm", id ← IdLayerNorm, generics ← [], valid_via_words ← [], arg_count ← 3, params ← [ParamIntIndex, ParamInner, ParamTensorPeer], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorLayerNorm", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← 0, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "layer_norm", id ← IdLayerNorm, generics ← [], valid_via_words ← [], arg_count ← 4, params ← [ParamIntIndex, ParamInner, ParamTensorPeer, ParamTensorPeer], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorLayerNorm", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← 0, lifecycle ← variant Active })
+    add_plain(mut reg, RecvTensor, "materialize", IdMaterialize, [], RetSameAsReceiver, MirCollection, "TensorMaterialize")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "sectio", id ← IdSlice, generics ← [gparam("N", SortSize, variant DefaultNone)], valid_via_words ← [], arg_count ← 1, params ← [ParamIntIndex], return_kind ← RetSameAsReceiver, mir_kind ← MirTensorSliceView, mir_op_name ← "", missing_generic_issue ← "slice_view_size_required", excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "sectio", id ← IdSlice, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamIntIndex, ParamIntIndex], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorSlice", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "sectio", id ← IdSlice, generics ← [], valid_via_words ← [], arg_count ← 3, params ← [ParamIntIndex, ParamIntIndex, ParamIntIndex], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorSlice", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← true, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+    add_plain(mut reg, RecvTensor, "expande", IdExpanded, [ParamIntArray], RetSameAsReceiver, MirCollection, "TensorExpand")
+    add_plain(mut reg, RecvTensor, "disloco", IdShift, [ParamIntArray], RetSameAsReceiver, MirCollection, "TensorShift")
+    add_full(mut reg, MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "limes", id ← IdEdge, generics ← [gparam("Policy", SortPolicy, variant DefaultNone)], valid_via_words ← [], arg_count ← 0, params ← [], return_kind ← RetSameAsReceiver, mir_kind ← MirTensorEdgePolicy, mir_op_name ← "", missing_generic_issue ← "tensor_limes_policy_required", excess_generic_issue ← "tensor_limes_policy_arity", value_arity_issue ← "tensor_limes_value_arity", failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active })
+}
+
+fn seed_vector_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvVector, "addita", IdAdded, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "subtracta", IdSubtracted, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "multiplicata", IdMultiplied, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "divisa", IdDivided, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "dot", IdDot, [ParamReceiverSelf], RetInner, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "dot4", IdDot4, [ParamReceiverSelf], RetInner, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "cross", IdCross, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "maximus", IdMaximum, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "minimus", IdMinimum, [ParamReceiverSelf], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "lerp", IdLerp, [ParamReceiverSelf, ParamInner], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "longitudo", IdLength, [], RetInt, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "norm", IdNorm, [], RetInner, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "normalize", IdNormalize, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "crea", IdCreate, [], RetSameAsReceiver, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "eq", IdEq, [ParamTensorPeer], RetShapedBoolMask, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "neq", IdNeq, [ParamTensorPeer], RetShapedBoolMask, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "below", IdBelow, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "beloweq", IdBelowEq, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "above", IdAbove, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "aboveeq", IdAboveEq, [ParamTensorPeer], RetBool, MirCodegenOnly, "")
+    add_plain(mut reg, RecvVector, "abs", IdAbs, [], RetSameAsReceiver, MirRegisterMath, "Abs")
+    add_plain(mut reg, RecvVector, "sqrt", IdSqrt, [], RetSameAsReceiver, MirRegisterMath, "Sqrt")
+    add_plain(mut reg, RecvVector, "rsqrt", IdRsqrt, [], RetSameAsReceiver, MirRegisterMath, "Rsqrt")
+    add_plain(mut reg, RecvVector, "sign", IdSign, [], RetSameAsReceiver, MirRegisterMath, "Sign")
+    add_plain(mut reg, RecvVector, "floor", IdFloor, [], RetIntFromFloat, MirRegisterMath, "Floor")
+    add_plain(mut reg, RecvVector, "ceiling", IdCeiling, [], RetIntFromFloat, MirRegisterMath, "Ceiling")
+    add_plain(mut reg, RecvVector, "round", IdRound, [], RetIntFromFloat, MirRegisterMath, "Round")
+    add_plain(mut reg, RecvVector, "truncate", IdTruncate, [], RetIntFromFloat, MirRegisterMath, "Truncate")
+    add_plain(mut reg, RecvVector, "cbrt", IdCbrt, [], RetSameAsReceiver, MirRegisterMath, "Cbrt")
+    add_plain(mut reg, RecvVector, "exp", IdExp, [], RetSameAsReceiver, MirRegisterMath, "Exp")
+    add_plain(mut reg, RecvVector, "ln", IdLn, [], RetSameAsReceiver, MirRegisterMath, "Ln")
+    add_plain(mut reg, RecvVector, "log10", IdLog10, [], RetSameAsReceiver, MirRegisterMath, "Log10")
+    add_plain(mut reg, RecvVector, "sin", IdSin, [], RetSameAsReceiver, MirRegisterMath, "Sin")
+    add_plain(mut reg, RecvVector, "cos", IdCos, [], RetSameAsReceiver, MirRegisterMath, "Cos")
+    add_plain(mut reg, RecvVector, "tan", IdTan, [], RetSameAsReceiver, MirRegisterMath, "Tan")
+    add_plain(mut reg, RecvVector, "asin", IdAsin, [], RetSameAsReceiver, MirRegisterMath, "Asin")
+    add_plain(mut reg, RecvVector, "acos", IdAcos, [], RetSameAsReceiver, MirRegisterMath, "Acos")
+    add_plain(mut reg, RecvVector, "atan", IdAtan, [], RetSameAsReceiver, MirRegisterMath, "Atan")
+    add_plain(mut reg, RecvVector, "sinh", IdSinh, [], RetSameAsReceiver, MirRegisterMath, "Sinh")
+    add_plain(mut reg, RecvVector, "cosh", IdCosh, [], RetSameAsReceiver, MirRegisterMath, "Cosh")
+    add_plain(mut reg, RecvVector, "tanh", IdTanh, [], RetSameAsReceiver, MirRegisterMath, "Tanh")
+    add_plain(mut reg, RecvVector, "asinh", IdAsinh, [], RetSameAsReceiver, MirRegisterMath, "Asinh")
+    add_plain(mut reg, RecvVector, "acosh", IdAcosh, [], RetSameAsReceiver, MirRegisterMath, "Acosh")
+    add_plain(mut reg, RecvVector, "atanh", IdAtanh, [], RetSameAsReceiver, MirRegisterMath, "Atanh")
+    add_plain(mut reg, RecvVector, "exp2", IdExp2, [], RetSameAsReceiver, MirRegisterMath, "Exp2")
+    add_plain(mut reg, RecvVector, "log2", IdLog2, [], RetSameAsReceiver, MirRegisterMath, "Log2")
+    add_plain(mut reg, RecvVector, "expm1", IdExpm1, [], RetSameAsReceiver, MirRegisterMath, "Expm1")
+    add_plain(mut reg, RecvVector, "log1p", IdLog1p, [], RetSameAsReceiver, MirRegisterMath, "Log1p")
+    add_plain(mut reg, RecvVector, "ldexp", IdLdexp, [ParamLdexpExponent], RetSameAsReceiver, MirCollection, "Ldexp")
+    add_plain(mut reg, RecvVector, "fma", IdFma, [ParamReceiverSelf, ParamReceiverSelf], RetSameAsReceiver, MirCollection, "Fma")
+}
+
+fn seed_wordbits_rows(mut IntrinsicRegistry reg) → void {
+    add_plain(mut reg, RecvWordBits, "clz", IdClz, [], RetSameWidthUnsigned, MirWordBit, "Clz")
+    add_plain(mut reg, RecvWordBits, "ctz", IdCtz, [], RetSameWidthUnsigned, MirWordBit, "Ctz")
+    add_plain(mut reg, RecvWordBits, "ones", IdOnes, [], RetSameWidthUnsigned, MirWordBit, "Ones")
+    add_plain(mut reg, RecvWordBits, "rotl", IdRotl, [ParamIntIndex], RetSameAsReceiver, MirWordBit, "Rotl")
+    add_plain(mut reg, RecvWordBits, "rotr", IdRotr, [ParamIntIndex], RetSameAsReceiver, MirWordBit, "Rotr")
+    add_plain(mut reg, RecvWordBits, "bswap", IdBswap, [], RetSameAsReceiver, MirWordBit, "Bswap")
+    add_plain(mut reg, RecvWordBits, "inverte", IdReverse, [], RetSameAsReceiver, MirWordBit, "Reverse")
+}
+
+fn seed_namespace_rows(mut IntrinsicRegistry reg) → void {
+    add_ns(mut reg, NamespaceIntrinsic { namespace_name ← "sermo", canonical_name ← "meus", generics ← [gparam("T", SortType, variant DefaultValue)], arg_count ← 0, missing_generic_issue ← null, excess_generic_issue ← "sermo_view_payload_type_arg_count", value_arity_issue ← null, diagnostic_method ← "sermo.meus", return_kind ← NsSendView, lifecycle ← variant Active })
+    add_ns(mut reg, NamespaceIntrinsic { namespace_name ← "sermo", canonical_name ← "tuus", generics ← [gparam("T", SortType, variant DefaultValue)], arg_count ← 0, missing_generic_issue ← null, excess_generic_issue ← "sermo_view_payload_type_arg_count", value_arity_issue ← null, diagnostic_method ← "sermo.tuus", return_kind ← NsReceiveView, lifecycle ← variant Active })
+    add_ns(mut reg, NamespaceIntrinsic { namespace_name ← "tensor", canonical_name ← "creata", generics ← [gparam("T", SortType, variant DefaultNone)], arg_count ← 1, missing_generic_issue ← "tensor_creata_complete_type_arg_required", excess_generic_issue ← null, value_arity_issue ← null, diagnostic_method ← null, return_kind ← NsGenericType, lifecycle ← variant Active })
+    add_ns(mut reg, NamespaceIntrinsic { namespace_name ← "tensor", canonical_name ← "structa", generics ← [gparam("T", SortType, variant DefaultNone)], arg_count ← 1, missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, diagnostic_method ← null, return_kind ← NsGenericType, lifecycle ← variant Active })
+    add_ns(mut reg, NamespaceIntrinsic { namespace_name ← "tensor", canonical_name ← "concat", generics ← [gparam("T", SortType, variant DefaultNone)], arg_count ← 2, missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, diagnostic_method ← null, return_kind ← NsGenericType, lifecycle ← variant Active })
+}
+
+fn seed_sermo_methods(mut IntrinsicRegistry reg) → void {
+    reg.sermo_methods.append(SermoViewMethod { view ← ViewSend, canonical_name ← "fini" })
+    reg.sermo_methods.append(SermoViewMethod { view ← ViewReceive, canonical_name ← "accipe" })
+    reg.sermo_methods.append(SermoViewMethod { view ← ViewReceive, canonical_name ← "cursor" })
+    reg.sermo_methods.append(SermoViewMethod { view ← ViewReceive, canonical_name ← "exhauri" })
+    reg.sermo_methods.append(SermoViewMethod { view ← ViewReceive, canonical_name ← "fini" })
+}
+
+@ public
+fn registry_default() → IntrinsicRegistry {
+    mut IntrinsicRegistry reg ← IntrinsicRegistry { methods ← [], method_buckets ← empty, namespaces ← [], namespace_buckets ← empty, sermo_methods ← [], id_by_key ← empty, alias_to_canonical ← empty }
+    seed_id_map(mut reg)
+    seed_ascii_rows(mut reg)
+    seed_atomic_rows(mut reg)
+    seed_complex_rows(mut reg)
+    seed_decimal_rows(mut reg)
+    seed_float_rows(mut reg)
+    seed_heap_rows(mut reg)
+    seed_list_rows(mut reg)
+    seed_map_rows(mut reg)
+    seed_match_rows(mut reg)
+    seed_matrix_rows(mut reg)
+    seed_numeric_rows(mut reg)
+    seed_point_rows(mut reg)
+    seed_queue_rows(mut reg)
+    seed_range_rows(mut reg)
+    seed_regex_rows(mut reg)
+    seed_scalartext_rows(mut reg)
+    seed_set_rows(mut reg)
+    seed_space_rows(mut reg)
+    seed_sparse_rows(mut reg)
+    seed_stack_rows(mut reg)
+    seed_string_rows(mut reg)
+    seed_tensor_rows(mut reg)
+    seed_vector_rows(mut reg)
+    seed_wordbits_rows(mut reg)
+    seed_namespace_rows(mut reg)
+    seed_sermo_methods(mut reg)
+    return reg
+}
+
+@ public
+fn tensor_constructor_entry() → MethodIntrinsic {
+    return MethodIntrinsic { receiver ← RecvTensor, canonical_name ← "crea", id ← IdCreate, generics ← [], valid_via_words ← [], arg_count ← 2, params ← [ParamInner, ParamIntArray], return_kind ← RetSameAsReceiver, mir_kind ← MirCollection, mir_op_name ← "TensorCreate", missing_generic_issue ← null, excess_generic_issue ← null, value_arity_issue ← null, failable ← false, range_checked_arg ← null, axis_arg ← null, lifecycle ← variant Active }
+}
+
+# --- Lookup, precedence, and classification ---
+
+@ public
+fn lookup_method(IntrinsicRegistry reg, IntrinsicReceiver receiver, string method, unsigned arg_count) → MethodIntrinsic ∪ none {
+    let string bkey ← method_bucket_key(receiver, method)
+    let list<unsigned> ∪ none bucket ← reg.method_buckets.get(bkey)
+
+    if bucket ⊨ none then return null
+
+    mut MethodIntrinsic ∪ none found ← null
+
+    for from bucket let pos {
+        let MethodIntrinsic row ← reg.methods[pos ↦ signed ⊥ 0]
+
+        if row.arg_count ≡ arg_count {
+            if found ⊭ none then return null
+
+            found ← row
+        }
+    }
+
+    return found
+}
+
+@ public
+fn lookup_method_named(IntrinsicRegistry reg, IntrinsicReceiver receiver, string method) → MethodIntrinsic ∪ none {
+    let string bkey ← method_bucket_key(receiver, method)
+    let list<unsigned> ∪ none bucket ← reg.method_buckets.get(bkey)
+
+    if bucket ⊨ none then return null
+
+    if bucket.length() ≢ 1 then return null
+
+    return reg.methods[bucket[0] ↦ signed ⊥ 0]
+}
+
+@ public
+fn lookup_method_generic(IntrinsicRegistry reg, IntrinsicReceiver receiver, string method, unsigned generic_count, unsigned arg_count) → MethodIntrinsic ∪ none {
+    let string bkey ← method_bucket_key(receiver, method)
+    let list<unsigned> ∪ none bucket ← reg.method_buckets.get(bkey)
+
+    if bucket ⊨ none then return null
+
+    for from bucket let pos {
+        let MethodIntrinsic row ← reg.methods[pos ↦ signed ⊥ 0]
+
+        if row.generics.length() ≡ generic_count and row.arg_count ≡ arg_count {
+            return row
+        }
+    }
+
+    return null
+}
+
+@ public
+fn lookup_namespace_method(IntrinsicRegistry reg, string namespace_name, string method, unsigned arg_count) → NamespaceIntrinsic ∪ none {
+    let string bkey ← namespace_bucket_key(namespace_name, method)
+    let list<unsigned> ∪ none bucket ← reg.namespace_buckets.get(bkey)
+
+    if bucket ⊨ none then return null
+
+    mut NamespaceIntrinsic ∪ none found ← null
+
+    for from bucket let pos {
+        let NamespaceIntrinsic row ← reg.namespaces[pos ↦ signed ⊥ 0]
+
+        if row.arg_count ≡ arg_count {
+            if found ⊭ none then return null
+
+            found ← row
+        }
+    }
+
+    return found
+}
+
+@ public
+fn lookup_namespace_method_by_name(IntrinsicRegistry reg, string namespace_name, string method) → NamespaceIntrinsic ∪ none {
+    let string bkey ← namespace_bucket_key(namespace_name, method)
+    let list<unsigned> ∪ none bucket ← reg.namespace_buckets.get(bkey)
+
+    if bucket ⊨ none then return null
+
+    if bucket.length() ≢ 1 then return null
+
+    return reg.namespaces[bucket[0] ↦ signed ⊥ 0]
+}
+
+@ public
+fn admits_via_word(MethodIntrinsic entry, string word) → bool {
+    if entry.valid_via_words.length() ≡ 0 then return true
+
+    return word ∈ entry.valid_via_words
+}
+
+@ public
+fn reads_list_end(MethodIntrinsic entry) → bool {
+    match entry.id {
+        case IdFirst then return true
+        case IdLast then return true
+        case IdRemoveFirst then return true
+        case IdRemoveLast then return true
+        default then return false
+    }
+}
+
+@ public
+fn is_modular_word_method(string method) → bool {
+    return method ∈ ["addita", "subtracta", "multiplicata", "divisa", "modulata", "power", "negativa", "adde", "subtrahe", "multiplica", "divida", "modula", "nega", "minor", "maior", "minime", "maxime", "coniuncta", "disiuncta", "alternata", "complementata", "coniunge", "disiunge", "alterna", "complementa", "sinistrata", "dextrata", "sinistra", "dextra"]
+}
+
+@ public
+fn is_numeric_imperativus_operator(string method) → bool {
+    return method ∈ ["adde", "subtrahe", "multiplica", "divida", "modula", "nega", "coniunge", "disiunge", "alterna", "complementa", "dextra", "sinistra"]
+}
+
+@ public
+fn is_numeric_bitwise_operator(string method) → bool {
+    return method ∈ ["coniuncta", "coniunge", "disiuncta", "disiunge", "alternata", "alterna", "complementata", "complementa", "dextra", "dextrata", "sinistra", "sinistrata"]
+}
+
+@ public
+fn is_atomic_operator_method(string method) → bool {
+    return method ∈ ["load", "store", "exchange", "compare_exchange"]
+}
+
+@ public
+fn is_mutating_receiver(MethodIntrinsic entry) → bool {
+    match entry.return_kind {
+        case RetVoid then return true
+        default {}
+    }
+
+    match entry.mir_kind {
+        case MirCollection then return entry.mir_op_name ∈ ["Delete", "RemoveFirst", "RemoveLast", "HeapPop"]
+        case MirAtomic then return entry.mir_op_name ∈ ["Exchange", "CompareExchange"]
+        default then return false
+    }
+}
+
+@ public
+fn sermo_view_has_method(IntrinsicRegistry reg, SermoViewKind view, string canonical_name) → bool {
+    for from reg.sermo_methods let entry {
+        let bool same_view ← when view ⊨ ViewSend then entry.view ⊨ ViewSend else entry.view ⊨ ViewReceive
+
+        if same_view and entry.canonical_name ≡ canonical_name then return true
+    }
+
+    return false
+}
+
+@ public
+fn registry_method_count(IntrinsicRegistry reg) → unsigned {
+    return reg.methods.length()
+}
+
+@ public
+fn registry_namespace_count(IntrinsicRegistry reg) → unsigned {
+    return reg.namespaces.length()
+}
+
+@ public
+fn registry_sermo_count(IntrinsicRegistry reg) → unsigned {
+    return reg.sermo_methods.length()
+}
+
+# --- Type-table receiver mapping ---
+
+fn peel_receiver_id(table.TypeTable types, ids.TypeId id) → ids.TypeId {
+    mut ids.TypeId cur ← id
+
+    for exclusive 64 let ? {
+        let table.TypeForm ∪ none form ← table.table_get(types, cur) ⊥ null
+
+        if form ⊨ none then return cur
+
+        match form {
+            case Alias let ?, target then cur ← ids.type_id_new(types.unit, target)
+            case Ref let ?, inner then cur ← ids.type_id_new(types.unit, inner)
+            default then return cur
+        }
+    }
+
+    return cur
+}
+
+fn int_width_bits(table.NumericWidth w) → unsigned ∪ none {
+    match w {
+        case I8 then return 8
+        case I16 then return 16
+        case I32 then return 32
+        case I64 then return 64
+        case U8 then return 8
+        case U16 then return 16
+        case U32 then return 32
+        case U64 then return 64
+        case SignedBits let bits then return bits ↦ unsigned
+        case UnsignedBits let bits then return bits ↦ unsigned
+        default then return null
+    }
+}
+
+fn is_signed_one_bit(table.NumericWidth w) → bool {
+    match w {
+        case SignedBits let bits then return bits ≡ 1
+        default then return false
+    }
+}
+
+fn is_d64_width(table.NumericWidth w) → bool {
+    match w {
+        case D64 then return true
+        default then return false
+    }
+}
+
+fn bits_width_count(table.BitsWidth w) → unsigned {
+    match w {
+        case B8 then return 8
+        case B16 then return 16
+        case B32 then return 32
+        case B64 then return 64
+        case Width let bits then return bits ↦ unsigned
+    }
+}
+
+fn receivers_for_prim(table.Primitive prim) → list<IntrinsicReceiver> {
+    let u32 tag ← table.primitive_tag(prim)
+
+    switch tag {
+        case 0 then return [RecvString]
+        case 1 then return [RecvNumeric]
+        case 2 then return [RecvFloat, RecvNumeric]
+        case 8 then return [RecvList]
+        case 9 then return [RecvRegex]
+        case 10 then return [RecvMatch]
+        case 13 then return [RecvAscii, RecvString]
+        case 15 then return [RecvNumeric]
+        case 17 then return [RecvDecimal, RecvNumeric]
+        default then return []
+    }
+}
+
+fn receivers_for_sized_numeric(table.Primitive prim, table.NumericWidth width) → list<IntrinsicReceiver> {
+    let u32 tag ← table.primitive_tag(prim)
+
+    if tag ≡ 2 then return [RecvFloat, RecvNumeric]
+
+    if tag ≢ 1 then return []
+
+    if is_d64_width(width) then return [RecvDecimal, RecvNumeric]
+
+    let unsigned ∪ none bits ← int_width_bits(width)
+
+    if bits ⊭ none and bits ≽ 1 and bits ≼ 64 and ¬ is_signed_one_bit(width) {
+        return [RecvWordBits, RecvNumeric]
+    }
+
+    return [RecvNumeric]
+}
+
+fn receivers_for_container(table.TypeForm form) → list<IntrinsicReceiver> {
+    match form {
+        case Array let ? then return [RecvList]
+        case BoundedArray let ?, ? then return [RecvList]
+        case RangedArray let ?, ?, ?, ? then return [RecvList]
+        case Queue let ? then return [RecvQueue]
+        case Stack let ? then return [RecvStack]
+        case Heap let ?, ?, ?, ? then return [RecvHeap]
+        case Map let ?, ? then return [RecvMap]
+        case Ledger let ?, ? then return [RecvMap]
+        case Set let ? then return [RecvSet]
+        case Tensor let ?, ? then return [RecvTensor]
+        case Space let ? then return [RecvSpace]
+        case Matrix let ?, ? then return [RecvMatrix]
+        case Vector let ?, ? then return [RecvVector]
+        case Atomic let ? then return [RecvAtomic]
+        case Complex let ? then return [RecvComplex]
+        default then return []
+    }
+}
+
+@ public
+fn receivers_for_type_id(table.TypeTable types, ids.TypeId type_id) → list<IntrinsicReceiver> {
+    let ids.TypeId payload ← peel_receiver_id(types, type_id)
+    let table.TypeForm ∪ none form ← table.table_get(types, payload) ⊥ null
+
+    if form ⊨ none then return []
+
+    match form {
+        case Prim let prim then return receivers_for_prim(prim)
+        case SizedNumeric let prim, width then return receivers_for_sized_numeric(prim, width)
+        case Bits let width then return when bits_width_count(width) ≼ 64 then [RecvWordBits] else []
+        case ModularWord let ? then return [RecvNumeric]
+        case SaturatingWord let ? then return [RecvNumeric]
+        case PolicyFloat let ?, ? then return [RecvFloat, RecvNumeric]
+        case RangedFloat let ?, ?, ?, ?, ? then return [RecvFloat, RecvNumeric]
+        default then return receivers_for_container(form)
+    }
+}
+
+fn is_modular_word_type(table.TypeTable types, ids.TypeId id) → bool {
+    let table.TypeForm ∪ none form ← table.table_get(types, id) ⊥ null
+
+    if form ⊨ none then return false
+
+    match form {
+        case ModularWord let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn lookup_method_for_type_id(IntrinsicRegistry reg, table.TypeTable types, ids.TypeId receiver_type, string method, unsigned arg_count) → MethodIntrinsic ∪ none {
+    let ids.TypeId payload ← peel_receiver_id(types, receiver_type)
+
+    if is_modular_word_type(types, payload) and ¬ is_modular_word_method(method) {
+        return null
+    }
+
+    let list<IntrinsicReceiver> families ← receivers_for_type_id(types, payload)
+
+    for from families let family {
+        let MethodIntrinsic ∪ none hit ← lookup_method(reg, family, method, arg_count)
+
+        if hit ⊭ none then return hit
+    }
+
+    return null
+}
+
+fn unsigned_width_for_bits(unsigned bits) → table.NumericWidth ∪ none {
+    switch bits {
+        case 8 then return U8
+        case 16 then return U16
+        case 32 then return U32
+        case 64 then return U64
+        default then return variant UnsignedBits { bits ← bits ↦ u16 ⊥ 0 }
+    }
+}
+
+@ public
+fn same_width_unsigned(mut table.TypeTable types, ids.TypeId ty) → ids.TypeId ∪ none {
+    let table.TypeForm ∪ none form ← table.table_get(types, ty) ⊥ null
+
+    if form ⊨ none then return null
+
+    match form {
+        case Bits let width {
+            let unsigned bits ← bits_width_count(width)
+
+            if bits ≽ 1 and bits ≼ 64 then return ty
+
+            return null
+        }
+        case SizedNumeric let prim, width {
+            if table.primitive_tag(prim) ≢ 1 or is_signed_one_bit(width) then return null
+
+            let unsigned ∪ none bits ← int_width_bits(width)
+
+            if bits ⊨ none or bits ≺ 1 or bits ≻ 64 then return null
+
+            let table.NumericWidth ∪ none uw ← unsigned_width_for_bits(bits)
+
+            if uw ⊨ none then return null
+
+            return table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← uw })
+        }
+        default then return null
+    }
+}
+
++++ faber test
+import from "radix-types:ids"
+import from "radix-types:table"
+
+describe "IntrinsicId catalog invariants" {
+    test "covers all 229 canonical identities with unique round-trip keys" {
+        let IntrinsicRegistry reg ← registry_default()
+        let list<IntrinsicId> all_ids ← intrinsic_id_all()
+        assert all_ids.length() ≡ 229
+
+        for from all_ids let id {
+            let string key ← intrinsic_id_canonical_key(id)
+            assert key.length() ≻ 0
+            let IntrinsicId ∪ none back ← intrinsic_id_from_canonical_key(reg, key)
+            assert back ⊭ none
+            assert intrinsic_id_canonical_key(back) ≡ key
+        }
+    }
+
+    test "seeds exact Rust catalog counts and excludes tensor constructor entry" {
+        let IntrinsicRegistry reg ← registry_default()
+        assert registry_method_count(reg) ≡ 447
+        assert registry_namespace_count(reg) ≡ 5
+        assert registry_sermo_count(reg) ≡ 5
+        let MethodIntrinsic ctor ← tensor_constructor_entry()
+        assert ctor.canonical_name ≡ "crea"
+        assert ctor.arg_count ≡ 2
+        assert lookup_method(reg, RecvTensor, "crea", 2) ⊨ none
+    }
+}
+
+describe "Intrinsic lookup, overloads, and lifecycle" {
+    test "distinguishes unique, named, and generic-arity lookups" {
+        let IntrinsicRegistry reg ← registry_default()
+        let MethodIntrinsic ∪ none get_row ← lookup_method(reg, RecvList, "accipe", 1)
+        assert get_row ⊭ none
+        assert ¬ get_row.failable
+        let MethodIntrinsic ∪ none at_row ← lookup_method(reg, RecvList, "apud", 1)
+        assert at_row ⊭ none
+        assert at_row.failable
+        assert lookup_method_named(reg, RecvList, "sectio") ⊨ none
+        let MethodIntrinsic ∪ none slice_view ← lookup_method_generic(reg, RecvList, "sectio", 1, 1)
+        assert slice_view ⊭ none
+        assert slice_view.failable
+        assert (slice_view.missing_generic_issue coalesce "") ≡ "slice_view_size_required"
+    }
+
+    test "preserves retired lifecycle diagnostic codes" {
+        let IntrinsicRegistry reg ← registry_default()
+        let MethodIntrinsic ∪ none rope_half ← lookup_method(reg, RecvTensor, "rope_half", 2)
+        assert rope_half ⊭ none
+        assert lifecycle_is_retired(rope_half.lifecycle)
+        assert (lifecycle_diagnostic_code(rope_half.lifecycle) coalesce "") ≡ "E1242"
+        let MethodIntrinsic ∪ none sc ← lookup_method(reg, RecvTensor, "softmax_causal", 0)
+        assert sc ⊭ none
+        assert lifecycle_is_retired(sc.lifecycle)
+        assert (lifecycle_diagnostic_code(sc.lifecycle) coalesce "") ≡ "E1257"
+        let MethodIntrinsic ∪ none sm ← lookup_method(reg, RecvTensor, "softmax", 0)
+        assert sm ⊭ none
+        assert lifecycle_is_active(sm.lifecycle)
+    }
+
+    test "resolves namespace, sermo, and imported/locale aliases" {
+        mut IntrinsicRegistry reg ← registry_default()
+        let NamespaceIntrinsic ∪ none meus ← lookup_namespace_method(reg, "sermo", "meus", 0)
+        assert meus ⊭ none
+        assert lookup_namespace_method_by_name(reg, "tensor", "concat") ⊭ none
+        assert sermo_view_has_method(reg, ViewSend, "fini")
+        assert ¬ sermo_view_has_method(reg, ViewSend, "accipe")
+        assert sermo_view_has_method(reg, ViewReceive, "exhauri")
+        assert registry_resolve_canonical_key(reg, "append") ⊨ none
+        registry_register_alias(mut reg, "append", "appende")
+        assert (registry_resolve_canonical_key(reg, "append") coalesce "") ≡ "appende"
+        assert (registry_resolve_canonical_key(reg, "appende") coalesce "") ≡ "appende"
+    }
+}
+
+describe "Type-table receiver dispatch and modular-word gate" {
+    test "maps primitives, lists, floats, and modular words accurately" {
+        let IntrinsicRegistry reg ← registry_default()
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        let ids.TypeId f32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Float, width ← F32 })
+        let ids.TypeId list_f32 ← table.table_intern(mut types, variant Array { elem ← f32_ty.index })
+        let ids.TypeId mod_u8 ← table.table_intern(mut types, variant ModularWord { width ← U8 })
+        let MethodIntrinsic ∪ none sqrt_row ← lookup_method_for_type_id(reg, types, f32_ty, "sqrt", 0)
+        assert sqrt_row ⊭ none
+        let MethodIntrinsic ∪ none len_row ← lookup_method_for_type_id(reg, types, list_f32, "longitudo", 0)
+        assert len_row ⊭ none
+        assert lookup_method_for_type_id(reg, types, mod_u8, "addita", 1) ⊭ none
+        assert lookup_method_for_type_id(reg, types, mod_u8, "sign", 0) ⊨ none
+    }
+
+    test "computes same_width_unsigned and mutating/operator predicates" {
+        let IntrinsicRegistry reg ← registry_default()
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut table.TypeTable types ← table.table_new(u)
+        let ids.TypeId i32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← I32 })
+        let ids.TypeId u32_ty ← table.table_intern(mut types, variant SizedNumeric { prim ← Int, width ← U32 })
+        let ids.TypeId ∪ none got ← same_width_unsigned(mut types, i32_ty)
+        assert got ⊭ none
+        assert ids.type_id_equal(got, u32_ty)
+        let MethodIntrinsic ∪ none append_row ← lookup_method(reg, RecvList, "appende", 1)
+        assert append_row ⊭ none
+        assert is_mutating_receiver(append_row)
+        assert is_numeric_bitwise_operator("coniuncta")
+        assert is_atomic_operator_method("compare_exchange")
+        assert is_numeric_imperativus_operator("adde")
+    }
+}
