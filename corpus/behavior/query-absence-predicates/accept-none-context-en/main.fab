@@ -1,0 +1,355 @@
++++ toml
+locale = "en"
+category = "comparison"
+origin = "faberlang/faber#5230"
+summary = "Absence-aware lowering applies strictly to checked query filter predicates and recognizes literal null, ascribed none, typed none variables, and none aliases on either side without conflating ordinary option equality or nullable-list membership."
+
+[case.expect]
+exit = 0
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
+[case.targets.go]
+diagnostics = ["E1765"]
+
+[case.targets.python]
+diagnostics = ["E1765"]
+
+[case.targets.rust]
+diagnostics = ["E1765"]
+
+[case.targets.swift]
+diagnostics = ["E1765"]
+
+[case.targets.ts]
+diagnostics = ["E1765"]
+
++++ faber
+# Query D6 (#5230): checked absence-aware predicate context and typed none probes.
+
+space Pair {
+    axis unsigned id ∈ [1, 2]
+}
+
+space BookId {
+    axis unsigned id ∈ [1, 2, 3]
+}
+
+type Absence = none
+
+fn check_outside_query_option_equality(field<Pair, signed ∪ none> p, field<Pair, signed ∪ none> q) → void {
+    let none missing ← null
+    let Absence aliased_missing ← null
+
+    let _ i1 ← Pair[0]
+    let _ i2 ← Pair[1]
+    let _ v1 ← p[i1]
+    let _ v2 ← p[i2]
+
+    # Present vs present: direct/direct, direct/local, local/local agree.
+    assert v1 ≡ v1
+    assert p[i1] ≡ p[i1]
+    assert p[i1] ≡ v1
+    assert v1 ≡ p[i1]
+    assert ¬ (p[i1] ≢ p[i1])
+    assert ¬ (p[i1] ≢ v1)
+    assert ¬ (v1 ≢ p[i1])
+    assert ¬ (v1 ≢ v1)
+
+    # Absent vs absent: ordinary option equality holds outside query filters.
+    assert v2 ≡ v2
+    assert p[i2] ≡ p[i2]
+    assert p[i2] ≡ v2
+    assert v2 ≡ p[i2]
+    assert ¬ (p[i2] ≢ p[i2])
+    assert ¬ (p[i2] ≢ v2)
+    assert ¬ (v2 ≢ p[i2])
+    assert ¬ (v2 ≢ v2)
+    assert p[i2] ≡ q[i2]
+    assert ¬ (p[i2] ≢ q[i2])
+
+    # Present vs absent: unequal.
+    assert p[i1] ≢ p[i2]
+    assert ¬ (p[i1] ≡ p[i2])
+    assert p[i1] ≢ q[i2]
+    assert ¬ (p[i1] ≡ q[i2])
+
+    # Typed none probes on either side outside query filters.
+    assert p[i2] ≡ null
+    assert null ≡ p[i2]
+    assert p[i2] ≡ missing
+    assert missing ≡ p[i2]
+    assert p[i2] ≡ null ∷ none
+    assert null ∷ none ≡ p[i2]
+    assert p[i2] ≡ aliased_missing
+    assert aliased_missing ≡ p[i2]
+    assert p[i1] ≢ missing
+    assert missing ≢ p[i1]
+    assert p[i1] ≢ null ∷ none
+    assert null ∷ none ≢ p[i1]
+    assert p[i1] ≢ aliased_missing
+    assert aliased_missing ≢ p[i1]
+}
+
+fn check_nullable_list_membership(field<BookId, signed ∪ none> p) → void {
+    let list<signed ∪ none> with_null ← [10, 0, null]
+    let list<signed ∪ none> without_null ← [10, 0]
+    let _ i_present ← BookId[0]
+    let _ i_absent ← BookId[2]
+    let _ v_present ← p[i_present]
+    let _ v_absent ← p[i_absent]
+
+    # Outside query filters: present, zero, and absent values keep ordinary membership.
+    assert 10 ∷ signed ∪ none ∈ with_null
+    assert 0 ∷ signed ∪ none ∈ with_null
+    assert null ∷ signed ∪ none ∈ with_null
+    assert p[i_present] ∈ with_null
+    assert p[i_absent] ∈ with_null
+    assert v_present ∈ with_null
+    assert v_absent ∈ with_null
+    assert with_null ∋ p[i_present]
+    assert with_null ∋ p[i_absent]
+
+    assert 0 ∷ signed ∪ none ∈ without_null
+    assert null ∷ signed ∪ none ∉ without_null
+    assert p[i_present] ∈ without_null
+    assert p[i_absent] ∉ without_null
+    assert v_absent ∉ without_null
+    assert without_null ∌ p[i_absent]
+
+    # Inside query filters: field read as member (NOT carrier) keeps ordinary list membership.
+    let unsigned in_with_null ← ∑ from BookId let i if p[i] ∈ with_null ∴ i.id
+    let unsigned in_without_null ← ∑ from BookId let i if p[i] ∈ without_null ∴ i.id
+    let unsigned not_in_without_null ← ∑ from BookId let i if p[i] ∉ without_null ∴ i.id
+    let unsigned rev_with_null ← ∑ from BookId let i if with_null ∋ p[i] ∴ i.id
+    let unsigned rev_not_without_null ← ∑ from BookId let i if without_null ∌ p[i] ∴ i.id
+
+    # p is [10, 50, null]: ids 1 and 3 are in [10, 0, null] (sum 4); only id 1 is in [10, 0].
+    assert in_with_null ≡ 4
+    assert in_without_null ≡ 1
+    assert not_in_without_null ≡ 5
+    assert rev_with_null ≡ 4
+    assert rev_not_without_null ≡ 5
+}
+
+fn check_literal_none_for_filters(field<BookId, signed ∪ none> p) → void {
+    # Exact selected id sums for p = [10, 50, null]: absent = {3} (id^2 = 9), present = {1, 2} (id^2 = 5).
+    mut unsigned eq_lit_r ← 0
+    mut unsigned eq_lit_l ← 0
+    mut unsigned ne_lit_r ← 0
+    mut unsigned ne_lit_l ← 0
+
+    for from BookId let i if p[i] ≡ null {
+        eq_lit_r ← eq_lit_r + i.id * i.id
+    }
+
+    for from BookId let i if null ≡ p[i] {
+        eq_lit_l ← eq_lit_l + i.id * i.id
+    }
+
+    for from BookId let i if p[i] ≢ null {
+        ne_lit_r ← ne_lit_r + i.id * i.id
+    }
+
+    for from BookId let i if null ≢ p[i] {
+        ne_lit_l ← ne_lit_l + i.id * i.id
+    }
+
+    assert eq_lit_r ≡ 9
+    assert eq_lit_l ≡ 9
+    assert ne_lit_r ≡ 5
+    assert ne_lit_l ≡ 5
+}
+
+fn check_var_none_for_filters(field<BookId, signed ∪ none> p) → void {
+    let none missing ← null
+    mut unsigned eq_var_r ← 0
+    mut unsigned eq_var_l ← 0
+    mut unsigned ne_var_r ← 0
+    mut unsigned ne_var_l ← 0
+
+    for from BookId let i if p[i] ≡ missing {
+        eq_var_r ← eq_var_r + i.id * i.id
+    }
+
+    for from BookId let i if missing ≡ p[i] {
+        eq_var_l ← eq_var_l + i.id * i.id
+    }
+
+    for from BookId let i if p[i] ≢ missing {
+        ne_var_r ← ne_var_r + i.id * i.id
+    }
+
+    for from BookId let i if missing ≢ p[i] {
+        ne_var_l ← ne_var_l + i.id * i.id
+    }
+
+    assert eq_var_r ≡ 9
+    assert eq_var_l ≡ 9
+    assert ne_var_r ≡ 5
+    assert ne_var_l ≡ 5
+}
+
+fn check_ascribed_none_for_filters(field<BookId, signed ∪ none> p) → void {
+    mut unsigned eq_asc_r ← 0
+    mut unsigned eq_asc_l ← 0
+    mut unsigned ne_asc_r ← 0
+    mut unsigned ne_asc_l ← 0
+
+    for from BookId let i if p[i] ≡ null ∷ none {
+        eq_asc_r ← eq_asc_r + i.id * i.id
+    }
+
+    for from BookId let i if null ∷ none ≡ p[i] {
+        eq_asc_l ← eq_asc_l + i.id * i.id
+    }
+
+    for from BookId let i if p[i] ≢ null ∷ none {
+        ne_asc_r ← ne_asc_r + i.id * i.id
+    }
+
+    for from BookId let i if null ∷ none ≢ p[i] {
+        ne_asc_l ← ne_asc_l + i.id * i.id
+    }
+
+    assert eq_asc_r ≡ 9
+    assert eq_asc_l ≡ 9
+    assert ne_asc_r ≡ 5
+    assert ne_asc_l ≡ 5
+}
+
+fn check_aliased_none_for_filters(field<BookId, signed ∪ none> p) → void {
+    let Absence aliased_missing ← null
+    mut unsigned eq_alias_r ← 0
+    mut unsigned eq_alias_l ← 0
+    mut unsigned ne_alias_r ← 0
+    mut unsigned ne_alias_l ← 0
+
+    for from BookId let i if p[i] ≡ aliased_missing {
+        eq_alias_r ← eq_alias_r + i.id * i.id
+    }
+
+    for from BookId let i if aliased_missing ≡ p[i] {
+        eq_alias_l ← eq_alias_l + i.id * i.id
+    }
+
+    for from BookId let i if p[i] ≢ aliased_missing {
+        ne_alias_r ← ne_alias_r + i.id * i.id
+    }
+
+    for from BookId let i if aliased_missing ≢ p[i] {
+        ne_alias_l ← ne_alias_l + i.id * i.id
+    }
+
+    assert eq_alias_r ≡ 9
+    assert eq_alias_l ≡ 9
+    assert ne_alias_r ≡ 5
+    assert ne_alias_l ≡ 5
+}
+
+fn check_typed_none_reductions_lit_and_var(field<BookId, signed ∪ none> p) → void {
+    let none missing ← null
+
+    assert (∑ from BookId let i if p[i] ≡ null ∴ i.id * i.id) ≡ 9
+    assert (∑ from BookId let i if null ≡ p[i] ∴ i.id * i.id) ≡ 9
+    assert (∑ from BookId let i if p[i] ≢ null ∴ i.id * i.id) ≡ 5
+    assert (∑ from BookId let i if null ≢ p[i] ∴ i.id * i.id) ≡ 5
+    assert (∑ from BookId let i if p[i] ≡ missing ∴ i.id * i.id) ≡ 9
+    assert (∑ from BookId let i if missing ≡ p[i] ∴ i.id * i.id) ≡ 9
+    assert (∑ from BookId let i if p[i] ≢ missing ∴ i.id * i.id) ≡ 5
+    assert (∑ from BookId let i if missing ≢ p[i] ∴ i.id * i.id) ≡ 5
+}
+
+fn check_typed_none_reductions_asc_and_alias(field<BookId, signed ∪ none> p) → void {
+    let Absence aliased_missing ← null
+
+    assert (∑ from BookId let i if p[i] ≡ null ∷ none ∴ i.id * i.id) ≡ 9
+    assert (∑ from BookId let i if null ∷ none ≡ p[i] ∴ i.id * i.id) ≡ 9
+    assert (∑ from BookId let i if p[i] ≢ null ∷ none ∴ i.id * i.id) ≡ 5
+    assert (∑ from BookId let i if null ∷ none ≢ p[i] ∴ i.id * i.id) ≡ 5
+    assert (∑ from BookId let i if p[i] ≡ aliased_missing ∴ i.id * i.id) ≡ 9
+    assert (∑ from BookId let i if aliased_missing ≡ p[i] ∴ i.id * i.id) ≡ 9
+    assert (∑ from BookId let i if p[i] ≢ aliased_missing ∴ i.id * i.id) ≡ 5
+    assert (∑ from BookId let i if aliased_missing ≢ p[i] ∴ i.id * i.id) ≡ 5
+}
+
+fn check_typed_none_in_filters(field<BookId, signed ∪ none> p) → void {
+    let none missing ← null
+
+    check_literal_none_for_filters(p)
+    check_var_none_for_filters(p)
+    check_ascribed_none_for_filters(p)
+    check_aliased_none_for_filters(p)
+    check_typed_none_reductions_lit_and_var(p)
+    check_typed_none_reductions_asc_and_alias(p)
+
+    # Short-circuit guard with typed none prevents unwrapping absent payload.
+    let signed present_sum ← ∑ from BookId let i if p[i] ≢ missing and p[i] ≻ 25 ∴ p[i] ⁇ 0
+    assert present_sum ≡ 50
+
+    # Filter ordering and negation stay absence-aware inside query filters.
+    assert (∑ from BookId let i if p[i] ≻ 25 ∴ i.id * i.id) ≡ 4
+    assert (∑ from BookId let i if ¬ (p[i] ≻ 25) ∴ i.id * i.id) ≡ 10
+}
+
+fn check_two_field_equality_context(field<Pair, signed ∪ none> p, field<Pair, signed ∪ none> q) → void {
+    # Both fields are [10, null].
+    # Inside a filter: absent == absent is false for ≡ and true for ≢.
+    let unsigned eq_in_filter ← ∑ from Pair let i if p[i] ≡ q[i] ∴ i.id
+    let unsigned ne_in_filter ← ∑ from Pair let i if p[i] ≢ q[i] ∴ i.id
+    assert eq_in_filter ≡ 1
+    assert ne_in_filter ≡ 2
+
+    # Outside a filter: absent == absent is true for ≡ and false for ≢.
+    mut unsigned eq_outside ← 0
+    mut unsigned ne_outside ← 0
+
+    for from Pair let i {
+        if p[i] ≡ q[i] {
+            eq_outside ← eq_outside + i.id
+        }
+
+        if p[i] ≢ q[i] {
+            ne_outside ← ne_outside + i.id
+        }
+    }
+
+    assert eq_outside ≡ 3
+    assert ne_outside ≡ 0
+}
+
+main {
+    do {
+        let list<signed ∪ none> pair_vals ← [10, null]
+        let tensor<signed ∪ none, [2]> raw_pair_p ↤ pair_vals
+        let tensor<signed ∪ none, [2]> raw_pair_q ↤ pair_vals
+        let field<Pair, signed ∪ none> pair_p ↤ raw_pair_p
+        let field<Pair, signed ∪ none> pair_q ↤ raw_pair_q
+
+        check_outside_query_option_equality(pair_p, pair_q)
+        check_two_field_equality_context(pair_p, pair_q)
+
+        let list<signed ∪ none> book_vals ← [10, 50, null]
+        mut tensor<signed ∪ none, [3]> raw_books ↤ book_vals
+        mut field<BookId, signed ∪ none> books ↤ raw_books
+
+        check_nullable_list_membership(books)
+        check_typed_none_in_filters(books)
+
+        # Refresh stable input: move absence from id=3 to id=1 and verify filters update cleanly.
+        books[BookId[0]] ← null
+        books[BookId[2]] ← 10
+        let none missing ← null
+        assert (∑ from BookId let i if books[i] ≡ missing ∴ i.id * i.id) ≡ 1
+        assert (∑ from BookId let i if missing ≡ books[i] ∴ i.id * i.id) ≡ 1
+        assert (∑ from BookId let i if books[i] ≢ missing ∴ i.id * i.id) ≡ 13
+        assert (∑ from BookId let i if books[i] ≡ null ∷ none ∴ i.id * i.id) ≡ 1
+        assert (∑ from BookId let i if null ∷ none ≡ books[i] ∴ i.id * i.id) ≡ 1
+        assert (∑ from BookId let i if books[i] ≻ 25 ∴ i.id * i.id) ≡ 4
+        assert (∑ from BookId let i if ¬ (books[i] ≻ 25) ∴ i.id * i.id) ≡ 10
+    }
+    catch err {
+        panic "§"(err)
+    }
+}

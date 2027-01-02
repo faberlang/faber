@@ -22,7 +22,7 @@ use radix_syntax::GenericParamKind;
 use radix_types::scaled_contraction::{
     CountTerm, ScaledContraction, ScaledOperand, ScaledOrientation,
 };
-use radix_types::{IndexExpr, IndexId, Type, TypeId, TypeTable};
+use radix_types::{AbsenceAwarePredicate, IndexExpr, IndexId, Primitive, Type, TypeId, TypeTable};
 
 use crate::axis_correspondence::resolve_tensor_axis_correspondence;
 use crate::scaled_contraction::{GroupFacts, quotient_of, validate_scaled_contraction};
@@ -61,6 +61,7 @@ struct ScaledView<'a> {
 struct ExtractedExprFacts {
     scaled_contractions: FxHashMap<u32, Box<ScaledContraction>>,
     tensor_permutations: FxHashMap<u32, Vec<u8>>,
+    absence_aware_predicates: FxHashMap<u32, AbsenceAwarePredicate>,
 }
 
 struct LocalGroupFacts {
@@ -106,6 +107,7 @@ pub fn restore_artifact_expr_facts(
     let extracted = extract_expr_facts(hir, TypesRef::Mutable(types), &mut overlay, interner)?;
     types.scaled_contractions = extracted.scaled_contractions;
     types.tensor_permutations = extracted.tensor_permutations;
+    types.absence_aware_predicates = extracted.absence_aware_predicates;
     Ok(())
 }
 
@@ -230,6 +232,7 @@ fn extract_expr_facts<'a>(
         group_facts: LocalGroupFacts {
             equal_counts: Vec::new(),
         },
+        in_query_predicate: false,
         error: None,
     };
     for item in &hir.items {
@@ -265,6 +268,45 @@ fn peel_carrier(types: &TypeTable, mut ty: TypeId) -> TypeId {
         }
     }
     ty
+}
+
+fn is_none_carrier(types: &TypeTable, ty: TypeId) -> bool {
+    matches!(
+        types.get(peel_carrier(types, ty)),
+        Type::Primitive(Primitive::None)
+    )
+}
+
+fn peel_query_predicate_wrappers(mut expr: &HirExpression) -> &HirExpression {
+    loop {
+        match &expr.kind {
+            HirExpressionKind::Ascribe { source: inner, .. }
+            | HirExpressionKind::Ref(_, inner)
+            | HirExpressionKind::Deref(inner) => expr = inner,
+            _ => return expr,
+        }
+    }
+}
+
+fn absence_aware_field_inner(types: &TypeTable, expr: &HirExpression) -> Option<TypeId> {
+    let ty = expr.ty?;
+    let inner = types.nullable_inner(types.peel_access_marker(ty).1)?;
+    let peeled = peel_query_predicate_wrappers(expr);
+    let HirExpressionKind::Index(object, _) = &peeled.kind else {
+        return None;
+    };
+    let obj_ty = peel_carrier(types, object.ty?);
+    match types.get(obj_ty) {
+        Type::Field { element, .. } => {
+            let elem_inner = types.nullable_inner(types.peel_access_marker(*element).1)?;
+            if types.equals(elem_inner, inner) {
+                Some(inner)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 fn scaled_view<'a>(
@@ -320,6 +362,7 @@ struct ExprFactWalker<'a> {
     size_params: FxHashMap<DefId, Symbol>,
     const_ints: FxHashMap<DefId, u64>,
     group_facts: LocalGroupFacts,
+    in_query_predicate: bool,
     error: Option<ArtifactExprFactError>,
 }
 
@@ -644,6 +687,79 @@ impl ExprFactWalker<'_> {
         f(self);
         self.group_facts.equal_counts.truncate(saved);
     }
+
+    fn with_query_predicate(&mut self, armed: bool, f: impl FnOnce(&mut Self)) {
+        let prev = std::mem::replace(&mut self.in_query_predicate, armed);
+        f(self);
+        self.in_query_predicate = prev;
+    }
+
+    fn record_absence_aware_predicate(
+        &mut self,
+        expr: &HirExpression,
+        op: HirBinOp,
+        lhs: &HirExpression,
+        rhs: &HirExpression,
+    ) {
+        if !self.in_query_predicate {
+            return;
+        }
+        let types = self.active_types();
+        let sides = match op {
+            HirBinOp::Eq
+            | HirBinOp::NotEq
+            | HirBinOp::StrictEq
+            | HirBinOp::StrictNotEq
+            | HirBinOp::Lt
+            | HirBinOp::LtEq
+            | HirBinOp::Gt
+            | HirBinOp::GtEq => {
+                if lhs.ty.is_some_and(|ty| is_none_carrier(types, ty))
+                    || rhs.ty.is_some_and(|ty| is_none_carrier(types, ty))
+                    || matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::Nil))
+                    || matches!(rhs.kind, HirExpressionKind::Literal(HirLiteral::Nil))
+                {
+                    return;
+                }
+                let lhs_flag = absence_aware_field_inner(types, lhs).is_some();
+                let rhs_flag = absence_aware_field_inner(types, rhs).is_some();
+                if !(lhs_flag || rhs_flag) {
+                    return;
+                }
+                AbsenceAwarePredicate {
+                    lhs: lhs_flag,
+                    rhs: rhs_flag,
+                }
+            }
+            HirBinOp::Between | HirBinOp::NotBetween => {
+                if absence_aware_field_inner(types, rhs).is_none() {
+                    return;
+                }
+                AbsenceAwarePredicate {
+                    lhs: false,
+                    rhs: true,
+                }
+            }
+            HirBinOp::Contains | HirBinOp::NotContains => {
+                if absence_aware_field_inner(types, lhs).is_none() {
+                    return;
+                }
+                AbsenceAwarePredicate {
+                    lhs: true,
+                    rhs: false,
+                }
+            }
+            _ => return,
+        };
+        if let Err(err) = insert_unique(
+            &mut self.facts.absence_aware_predicates,
+            expr.id.0,
+            sides,
+            "conflicting_absence_aware_predicate",
+        ) {
+            self.fail(err);
+        }
+    }
 }
 
 impl HirVisitor for ExprFactWalker<'_> {
@@ -754,6 +870,114 @@ impl HirVisitor for ExprFactWalker<'_> {
                 self.with_count_facts(else_facts, |walker| {
                     walker.visit_expr(rhs);
                 });
+            }
+            HirExpressionKind::Binary(op, lhs, rhs) => {
+                self.record_absence_aware_predicate(expr, *op, lhs, rhs);
+                if self.error.is_some() {
+                    return;
+                }
+                walk_expr(self, expr);
+            }
+            HirExpressionKind::For {
+                coordinates,
+                binding: def_id,
+                binding_name: name,
+                iter,
+                guard,
+                filter,
+                body: block,
+                ..
+            } => {
+                for (coordinate_def_id, coordinate_name) in coordinates {
+                    self.visit_def(*coordinate_def_id, *coordinate_name);
+                }
+                self.visit_def(*def_id, *name);
+                self.visit_expr(iter);
+                if let Some(guard) = guard {
+                    self.visit_expr(&guard.cond);
+                }
+                if let Some(filter) = filter {
+                    self.with_query_predicate(true, |walker| walker.visit_expr(filter));
+                }
+                self.visit_block(block);
+            }
+            HirExpressionKind::ForLockstep {
+                sources,
+                coordinates,
+                bindings,
+                guard,
+                filter,
+                body,
+                ..
+            } => {
+                for (coordinate_def_id, coordinate_name) in coordinates {
+                    self.visit_def(*coordinate_def_id, *coordinate_name);
+                }
+                for (binding_def_id, binding_name) in bindings {
+                    self.visit_def(*binding_def_id, *binding_name);
+                }
+                for source in sources {
+                    self.visit_expr(source);
+                }
+                if let Some(guard) = guard {
+                    self.visit_expr(&guard.cond);
+                }
+                if let Some(filter) = filter {
+                    self.with_query_predicate(true, |walker| walker.visit_expr(filter));
+                }
+                self.visit_block(body);
+            }
+            HirExpressionKind::Reduction {
+                source,
+                lockstep,
+                coordinates,
+                walk_coordinates,
+                group,
+                binding,
+                filter,
+                body,
+                identity,
+                prelude,
+                raw_binding,
+                ..
+            } => {
+                for (id, name) in coordinates.iter().chain(walk_coordinates) {
+                    self.visit_def(*id, *name);
+                }
+                if let Some((id, name)) = binding {
+                    self.visit_def(*id, *name);
+                }
+                if let Some((id, name)) = raw_binding {
+                    self.visit_def(*id, *name);
+                }
+                for extra in lockstep {
+                    self.visit_def(extra.binding.0, extra.binding.1);
+                    if let Some((id, name)) = extra.raw_binding {
+                        self.visit_def(id, name);
+                    }
+                }
+                for stmt in prelude {
+                    self.visit_stmt(stmt);
+                }
+                self.visit_expr(source);
+                for extra in lockstep {
+                    self.visit_expr(&extra.source);
+                }
+                if let Some(group) = group {
+                    self.visit_expr(group);
+                }
+                if let Some(filter) = filter {
+                    self.with_query_predicate(true, |walker| walker.visit_expr(filter));
+                }
+                if let Some(body) = body {
+                    self.visit_block(body);
+                }
+                if let Some(identity) = identity {
+                    self.visit_expr(identity);
+                }
+            }
+            HirExpressionKind::Closure(_, _, _, _) => {
+                self.with_query_predicate(false, |walker| walk_expr(walker, expr));
             }
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
                 self.record_tensor_permute(expr, receiver, *method, args);

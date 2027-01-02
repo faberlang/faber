@@ -47,12 +47,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    fn is_absence_aware_nullable_field_predicate_op(
-        &self,
-        op: HirBinOp,
-        lhs: &HirExpression,
-        rhs: &HirExpression,
-    ) -> bool {
+    fn is_absence_aware_nullable_field_predicate_op(&self, op: HirBinOp) -> bool {
         matches!(
             op,
             HirBinOp::Lt
@@ -69,11 +64,11 @@ impl FunctionBuilder<'_> {
                 | HirBinOp::NotContains
                 | HirBinOp::Between
                 | HirBinOp::NotBetween
-        ) && (self.nullable_field_index_inner(lhs).is_some() || self.nullable_field_index_inner(rhs).is_some())
+        )
     }
 
     /// Lower a two-valued absence-aware comparison, equality, or containment predicate
-    /// over one or two nullable typed field reads (`field<D, T ∪ none>[id]`, `#4963`).
+    /// over one or two checked nullable typed field reads (`field<D, T ∪ none>[id]`, `#4963`).
     ///
     /// Evaluates LHS once then RHS once in written order, checks presence tags via
     /// `MirUnOp::IsNil` before unwrapping any payload (`MirOptionOp::Unwrap::Assume`),
@@ -81,12 +76,35 @@ impl FunctionBuilder<'_> {
     fn lower_absence_aware_nullable_field_predicate(
         &mut self,
         op: HirBinOp,
+        sides: radix_types::AbsenceAwarePredicate,
         lhs: &HirExpression,
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let lhs_inner = self.nullable_field_index_inner(lhs);
-        let rhs_inner = self.nullable_field_index_inner(rhs);
+        let lhs_inner = if sides.lhs {
+            let Some(inner) = self.nullable_field_index_inner(lhs) else {
+                self.errors.push(MirError::validation(
+                    lhs.span,
+                    "absence-aware predicate operand is not a nullable field read",
+                ));
+                return None;
+            };
+            Some(inner)
+        } else {
+            None
+        };
+        let rhs_inner = if sides.rhs {
+            let Some(inner) = self.nullable_field_index_inner(rhs) else {
+                self.errors.push(MirError::validation(
+                    rhs.span,
+                    "absence-aware predicate operand is not a nullable field read",
+                ));
+                return None;
+            };
+            Some(inner)
+        } else {
+            None
+        };
         let is_membership = matches!(
             op,
             HirBinOp::Contains | HirBinOp::NotContains | HirBinOp::Between | HirBinOp::NotBetween
@@ -554,11 +572,10 @@ impl FunctionBuilder<'_> {
         rhs: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        if self.is_absence_aware_nullable_field_predicate_op(op, lhs, rhs)
-            && !matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::Nil))
-            && !matches!(rhs.kind, HirExpressionKind::Literal(HirLiteral::Nil))
+        if let Some(sides) = self.types.absence_aware_predicates.get(&expr.id.0).copied()
+            && self.is_absence_aware_nullable_field_predicate_op(op)
         {
-            return self.lower_absence_aware_nullable_field_predicate(op, lhs, rhs, expr);
+            return self.lower_absence_aware_nullable_field_predicate(op, sides, lhs, rhs, expr);
         }
         // A scalar operator over tensors is one elementwise lift; both operands are always
         // evaluated, so it precedes the short-circuit.

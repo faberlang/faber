@@ -83,6 +83,16 @@ use std::hash::{Hash, Hasher};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TypeId(pub u32);
 
+/// Which operand(s) of a query filter predicate were lifted as absence-aware
+/// reads on a typed `field<D, T ∪ none>` (`#5230`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AbsenceAwarePredicate {
+    /// Whether the left operand is an absence-aware nullable field read.
+    pub lhs: bool,
+    /// Whether the right operand is an absence-aware nullable field read.
+    pub rhs: bool,
+}
+
 /// Per-analysis storage for semantic types.
 ///
 /// The table preloads primitives so passes can cheaply request well-known
@@ -258,6 +268,13 @@ pub struct TypeTable {
     /// the reduction expression's `HirId.0` (`#4948`).
     /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`].
     pub named_group_reductions: FxHashMap<u32, crate::observed_group::NamedGroupReductionPlan>,
+    /// Checked absence-aware nullable field predicates inside an active query
+    /// filter (`for ... if ...` or reduction `if ...`), keyed by the predicate
+    /// binary expression's `HirId.0` (`#5230`).
+    ///
+    /// Transient per-analysis fact; never serialized into [`TypeTableSnapshot`],
+    /// and restored/validated from checked HIR by `artifact_expr_facts`.
+    pub absence_aware_predicates: FxHashMap<u32, AbsenceAwarePredicate>,
     /// Checked declaration-ordered axis domains for each `spatium` declaration (`DefId`).
     /// Populated during typechecking so constraints, methods, shape/capacity queries, and
     /// specialization read one shared domain model.

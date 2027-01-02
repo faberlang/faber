@@ -2446,6 +2446,15 @@ impl HirVisitorMut for InstanceRewriter<'_> {
         {
             self.types.tensor_permutations.insert(expr.id.0, map);
         }
+        // Carry checked absence-aware query predicate operand decisions across clones (#5230).
+        if let Some(sides) = self
+            .types
+            .absence_aware_predicates
+            .get(&template_expr_id.0)
+            .copied()
+        {
+            self.types.absence_aware_predicates.insert(expr.id.0, sides);
+        }
         self.source_expr_ids.insert(expr.id, template_expr_id);
         let base_envelope = self.integer_envelope(expr);
         expr.ty = expr.ty.map(|ty| {

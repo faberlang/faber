@@ -2770,6 +2770,9 @@ fn instantiate_package_generics<'a>(
     // The portable snapshot omits checked space facts; this is an in-memory clone of the
     // same arena and identity space, so validation still needs those facts.
     types.copy_space_metadata_from(&merged.validated.validation().types);
+    types
+        .absence_aware_predicates
+        .clone_from(&merged.validated.validation().types.absence_aware_predicates);
     // Specialization needs the joined imported-device index to register concrete instances
     // and reject signature-only routes. Consumer-local roles and launch entries join the
     // same composition call, so there is no second, competing source of device facts.
@@ -3824,6 +3827,9 @@ fn append_shifted_library_parts<'a>(
         let mut types = TypeTable::from_snapshot(context.types.snapshot())
             .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
         types.copy_space_metadata_from(&context.types);
+        types
+            .absence_aware_predicates
+            .clone_from(&context.types.absence_aware_predicates);
         let (monomorphizations, registrations) =
             radix_mir_lower::lower::instantiate_merged_generic_calls_with_closure_environments(
                 &mut merged_program,
