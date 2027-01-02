@@ -16,6 +16,9 @@ target = "ts"
 [case.expect]
 check_only = true
 
+[case.targets.faber]
+accepts = true
+
 +++ faber
 import from "norma:console"
 

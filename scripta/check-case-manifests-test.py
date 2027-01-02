@@ -77,6 +77,8 @@ threads = [1, 2]
 timeout_secs = 3
 [targets.c]
 diagnostics = ["E1765", "SEM010:example"]
+[targets.faber]
+accepts = true
 """
         invalid = {
             "args": "args = 1",
@@ -95,6 +97,8 @@ diagnostics = ["E1765", "SEM010:example"]
             "target_diagnostics_empty": "[targets.c]\ndiagnostics = []",
             "target_diagnostics_type": "[targets.c]\ndiagnostics = [1]",
             "target_diagnostics_malformed": '[targets.c]\ndiagnostics = ["bad"]',
+            "target_accepts_type": "[targets.faber]\naccepts = 1",
+            "target_accepts_conflicts_diagnostics": '[targets.faber]\naccepts = true\ndiagnostics = ["E1069"]',
             "target_table": "targets = { clif-jit = 1 }",
         }
         with tempfile.TemporaryDirectory() as tmp:

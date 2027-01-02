@@ -39,6 +39,7 @@ fn known_run_case(_kind: &str, golden: Option<&str>, exit_nonzero: bool) -> Case
             threads: None,
             reason: None,
             timeout_secs: None,
+            accepts: false,
             rejects: false,
             reject_tokens: Vec::new(),
             expect: None,

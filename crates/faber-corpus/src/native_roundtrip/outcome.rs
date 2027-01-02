@@ -416,6 +416,7 @@ pub fn resolve_source_expectations(
     let mut ignored_target_overrides = BTreeMap::new();
     for (name, override_summary) in &inv.target_overrides {
         let mut pin = TargetExpectation::pass();
+        pin.accepts = override_summary.accepts;
         pin.rejects = override_summary.rejects;
         pin.reject_tokens.clone_from(&override_summary.diagnostics);
         targets.insert(name.clone(), pin);

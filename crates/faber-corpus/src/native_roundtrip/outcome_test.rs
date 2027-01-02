@@ -161,6 +161,7 @@ fn bound_target_does_not_suppress_source_expectations() -> Result<(), String> {
     inv.target_overrides.insert(
         "c".to_owned(),
         TargetOverrideSummary {
+            accepts: false,
             rejects: true,
             diagnostics: vec!["E1765".to_owned()],
             has_expect: false,
@@ -749,4 +750,96 @@ fn volatile_binding_offsets_and_e1792_reason_are_excluded_from_diagnostic_key() 
         DiagnosticKey::from_recorded(&non_e1792_b)
     );
     Ok(())
+}
+
+#[test]
+fn target_faber_accepts_overrides_shared_reject_for_real_fixtures() -> Result<(), String> {
+    for path in [
+        "corpus/reference/reject/const-store-policy/post-eval-assignment.fab",
+        "corpus/reference/reject/typed-handled-conversion-refusal/main.fab",
+    ] {
+        let (inv, reference) = replay_fixture(path)?;
+        assert!(
+            inv.target_overrides
+                .get("faber")
+                .is_some_and(|summary| summary.accepts),
+            "{path}: expected [case.targets.faber] accepts = true"
+        );
+        let resolved = resolve_source_expectations(&inv)?;
+        assert!(
+            resolved.expected_reject_tokens.is_empty(),
+            "{path}: faber accepts must clear expected_reject_tokens"
+        );
+        let judged = judge_case_outcome(&inv, &reference, None);
+        assert!(
+            judged.expected_reject_tokens.is_empty(),
+            "{path}: judged expected_reject_tokens must be empty"
+        );
+        assert_eq!(
+            judged.outcome,
+            OutcomeKind::Emitted,
+            "{path}: expected Emitted, got {:?} ({:?})",
+            judged.outcome,
+            judged.reason
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn go_import_conversion_required_keeps_e0897_expected_reject() -> Result<(), String> {
+    let (inv, reference) = replay_fixture(
+        "corpus/reference/concept/go-import-conversion-required/go-import-conversion-required.fab",
+    )?;
+    assert_eq!(inv.bound_target.as_deref(), Some("go"));
+    assert!(!inv.target_overrides.contains_key("faber"));
+    let resolved = resolve_source_expectations(&inv)?;
+    assert_eq!(resolved.expected_reject_tokens, vec!["E0897"]);
+    let judged = judge_case_outcome(&inv, &reference, None);
+    assert_eq!(judged.outcome, OutcomeKind::ExpectedReject);
+    Ok(())
+}
+
+#[test]
+fn unrelated_target_accepts_does_not_suppress_faber_reject() -> Result<(), String> {
+    let mut inv = base_inventory(vec!["E1069".to_owned()]);
+    inv.target_overrides.insert(
+        "c".to_owned(),
+        TargetOverrideSummary {
+            accepts: true,
+            rejects: false,
+            diagnostics: Vec::new(),
+            has_expect: false,
+        },
+    );
+    let resolved = resolve_source_expectations(&inv)?;
+    assert_eq!(resolved.expected_reject_tokens, vec!["E1069"]);
+    assert!(
+        resolved
+            .ignored_target_overrides
+            .get("c")
+            .is_some_and(|summary| summary.accepts)
+    );
+    Ok(())
+}
+
+#[test]
+fn target_accepts_conflicts_with_diagnostics_fails_closed() {
+    let mut inv = base_inventory(Vec::new());
+    inv.target_overrides.insert(
+        "faber".to_owned(),
+        TargetOverrideSummary {
+            accepts: true,
+            rejects: true,
+            diagnostics: vec!["E1069".to_owned()],
+            has_expect: false,
+        },
+    );
+    let error = resolve_source_expectations(&inv)
+        .err()
+        .expect("accepts + diagnostics on the same target must fail");
+    assert!(
+        error.contains("accepts conflicts with diagnostics"),
+        "{error}"
+    );
 }

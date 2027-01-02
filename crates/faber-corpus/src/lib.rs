@@ -519,12 +519,15 @@ struct TargetOptions {
     expect: Option<RawExpected>,
     /// Target-specific diagnostic identities, replacing the shared header oracle.
     diagnostics: Option<Vec<String>>,
+    /// Target-specific opt-in to accept the case, overriding shared header diagnostics.
+    accepts: Option<bool>,
 }
 
 impl From<TargetOptions> for TargetExpectation {
     fn from(options: TargetOptions) -> Self {
         let rejects = options.diagnostics.is_some();
         Self {
+            accepts: options.accepts.unwrap_or(false),
             rejects,
             reject_tokens: options.diagnostics.unwrap_or_default(),
             args: options.args,
@@ -552,6 +555,7 @@ struct TargetExpectation {
     threads: Option<Vec<u32>>,
     reason: Option<String>,
     timeout_secs: Option<u64>,
+    accepts: bool,
     rejects: bool,
     reject_tokens: Vec<String>,
     expect: Option<RawExpected>,
@@ -570,6 +574,7 @@ impl TargetExpectation {
             threads: None,
             reason: None,
             timeout_secs: None,
+            accepts: false,
             rejects: false,
             reject_tokens: Vec::new(),
             expect: None,
@@ -2140,6 +2145,9 @@ fn resolve_case(
     } = spec;
     // Validate every declared target, including targets other than the selected one.
     for (name, pin) in &mut targets {
+        if pin.accepts && pin.rejects {
+            return Err(format!("{id}: {name} accepts conflicts with diagnostics"));
+        }
         if pin.rejects {
             if pin.reject_tokens.is_empty() {
                 return Err(format!("{id}: {name} diagnostics must be non-empty"));
@@ -2169,6 +2177,7 @@ fn resolve_case(
     if inherited_clif_pin {
         // Invocation settings may be inherited, but an oracle is specific to its target.
         expectation.expect = None;
+        expectation.accepts = false;
         expectation.rejects = false;
         expectation.reject_tokens.clear();
         if expectation.engine.as_deref() == Some("cpu") {
@@ -2185,7 +2194,9 @@ fn resolve_case(
             expectation.threads = interpreter_pin.threads.take();
         }
     }
-    if (!diagnostics.is_empty() || expectation.rejects) && expectation.expect.is_some() {
+    if ((!diagnostics.is_empty() && !expectation.accepts) || expectation.rejects)
+        && expectation.expect.is_some()
+    {
         return Err(format!(
             "{id}: target-specific expectation conflicts with diagnostics"
         ));
@@ -2193,6 +2204,10 @@ fn resolve_case(
     let target_rejects = expectation.rejects;
     if expectation.rejects {
         expectation.outcome = Outcome::Rejects;
+    } else if expectation.accepts {
+        expectation.outcome = Outcome::Pass;
+        expectation.rejects = false;
+        expectation.reject_tokens.clear();
     } else if !diagnostics.is_empty() {
         expectation.outcome = Outcome::Rejects;
         expectation.rejects = true;

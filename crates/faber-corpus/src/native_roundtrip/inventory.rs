@@ -71,6 +71,9 @@ pub struct InventoryEntry {
 /// Summary of a `[case.targets.<target>]` override entry, kept separate from source header tokens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetOverrideSummary {
+    /// Whether this target override opts into accepting the case over shared header diagnostics.
+    #[serde(default)]
+    pub accepts: bool,
     /// Whether this target override declares target-specific `diagnostics`.
     pub rejects: bool,
     /// Canonical deduplicated target-specific diagnostic tokens.
@@ -579,6 +582,11 @@ fn build_inventory_entry(
 
     let mut target_overrides = BTreeMap::new();
     for (target_name, pin) in targets {
+        if pin.accepts && pin.rejects {
+            return Err(format!(
+                "{id}: {target_name} accepts conflicts with diagnostics"
+            ));
+        }
         let mut diagnostics = Vec::new();
         if pin.rejects {
             if pin.reject_tokens.is_empty() {
@@ -592,6 +600,7 @@ fn build_inventory_entry(
         target_overrides.insert(
             target_name,
             TargetOverrideSummary {
+                accepts: pin.accepts,
                 rejects: pin.rejects,
                 diagnostics,
                 has_expect: pin.expect.is_some(),

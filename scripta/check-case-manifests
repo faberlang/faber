@@ -77,7 +77,10 @@ def validate(manifest: dict) -> list[str]:
         else:
             for name, options in targets.items():
                 prefix = f"targets.{name}"
-                if table(options, prefix, {"args", "device_mode", "engine", "threads", "timeout_secs", "diagnostics"}):
+                if table(options, prefix, {"args", "device_mode", "engine", "threads", "timeout_secs", "diagnostics", "accepts"}):
+                    field(options, "accepts", lambda v: type(v) is bool, "a boolean", prefix + ".")
+                    if options.get("accepts") is True and "diagnostics" in options:
+                        errors.append(f"{prefix}.accepts conflicts with {prefix}.diagnostics")
                     field(options, "diagnostics", lambda v: bool(v) and array_of(
                         lambda token: string(token) and re.fullmatch(
                             r"(?:[EWI][0-9]{4}|[A-Z][A-Z0-9]*:[A-Za-z0-9_.]+)", token

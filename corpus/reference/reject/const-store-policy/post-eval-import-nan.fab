@@ -14,6 +14,9 @@ diagnostics = ["E1069"]
 [case.expect]
 check_only = true
 
+[case.targets.faber]
+accepts = true
+
 +++ faber
 import from "./import-values" let values
 const f64 BAD = comptime { return values.computed_nan() }

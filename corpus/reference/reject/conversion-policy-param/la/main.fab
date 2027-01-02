@@ -9,6 +9,9 @@ diagnostics = ["E1360"]
 [case.expect]
 check_only = true
 
+[case.targets.faber]
+accepts = true
+
 +++ faber
 importa ex "norma:console"
 

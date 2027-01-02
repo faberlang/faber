@@ -14,6 +14,9 @@ diagnostics = ["E1069"]
 [case.expect]
 check_only = true
 
+[case.targets.faber]
+accepts = true
+
 +++ faber
 const f64 BAD = comptime { let f64 x ← -7.5 return x }
 main { let trapping<f64, 0.0 … 0.25> bad ← BAD % 2.0 }
