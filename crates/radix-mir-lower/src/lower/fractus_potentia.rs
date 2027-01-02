@@ -203,7 +203,7 @@ impl FunctionBuilder<'_> {
                 base = self.binary_temp(MirBinOp::Mul, base.clone(), base, ty, span);
             }
         }
-        acc.expect("count >= 2 always assigns accumulator")
+        acc.unwrap_or(base)
     }
 
     /// Lower a negative constant integral exponent `-64 <= -m <= -2` without loops while

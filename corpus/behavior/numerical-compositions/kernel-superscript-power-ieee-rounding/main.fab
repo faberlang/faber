@@ -1,6 +1,6 @@
 +++ toml
 locale = "en"
-summary = "Verify IEEE exceptional values and #4816 chunk-boundary rounding with superscripts in kernel reductions."
+summary = "Verify IEEE exceptional values and issue 4816 chunk-boundary rounding with superscripts in kernel reductions."
 
 +++ faber
 import from "faber:console"
@@ -43,7 +43,7 @@ main {
     console.out ⇇ "§\n"(pow_inv2_elem(edge))
     console.out ⇇ "§\n"(pow_inv3_elem(edge))
 
-    # Preserve #4816 64 vs 65 global block rounding boundaries with (x - q[[j]])².
+    # Preserve issue 4816 64 vs 65 global block rounding boundaries with (x - q[[j]])².
     mut tensor<f32, [1024, 256]> aligned ← tensor<f32, [1024, 256]> {}
     let tensor<f32, [256]> q256 ← tensor<f32, [256]> {}
     aligned[[0, 0]] ← 4096.0
