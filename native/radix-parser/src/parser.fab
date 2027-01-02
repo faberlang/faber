@@ -1,0 +1,1405 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Implements the token cursor, lookahead, trivia attachment, typed child-reader
+boundaries, resource budgets, progress-guarded recovery, and core program/entry
+parsing for the native Faber frontend (\texttt{radix\_parser}), mirroring
+\texttt{crates/radix-parser/src/\{lib,error\}.rs} at freeze \texttt{d536b5214}.
+
+\subsection*{Scope Boundary}
+Scanner integration belongs to \texttt{\#5021}. Full recursive subgrammars
+belong to \texttt{\#5015} (types), \texttt{\#5016} (expressions),
+\texttt{\#5017} (collections, closures, ranges, patterns), \texttt{\#5018}
+(declarations, annotations, imports), \texttt{\#5019} (control flow and loop
+clauses), and \texttt{\#5020} (specialized heads and test sections).
+
+\subsection*{Core Guarantees}
+\begin{itemize}
+  \item Non-trivia lookahead uses a precomputed index array with a cached
+        cursor and binary-search fallback when rewound.
+  \item Nesting depth (\texttt{MAX\_PARSE\_DEPTH = 32}), operator folds
+        (\texttt{MAX\_PARSE\_OPERATORS = 512}), diagnostic count
+        (\texttt{MAX\_PARSE\_ERRORS = 128}), and recovery steps
+        (\texttt{MAX\_RECOVERY\_STEPS = 4096}) fail closed so malformed input
+        terminates finitely.
+  \item Explicit no-op statements (\texttt{pass}/\texttt{tacet}) emit
+        \texttt{StmtKind::PassStmt}; empty blocks (\texttt{\{\}}) and
+        EOF/brace boundaries emit no synthetic statement.
+  \item Postfix superscript exponents (\texttt{TokenKind::SuperscriptInt})
+        produce \texttt{\#5217} \texttt{SuperscriptPowerExpr} nodes separately
+        from authored \texttt{MemberExpr}/\texttt{CallExpr} calls, preserving
+        negative exponents verbatim.
+\end{itemize}
+
++++ faber
+# Token cursor, trivia capture, recovery budgets, and entry parser for `radix_parser`.
+# Mirrors `crates/radix-parser/src/{lib,error}.rs` (freeze `d536b5214`).
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:storage"
+import from "radix-syntax:trivia"
+
+@ public
+const unsigned MAX_PARSE_DEPTH = 32
+@ public
+const unsigned MAX_PARSE_OPERATORS = 512
+@ public
+const unsigned MAX_PARSE_ERRORS = 128
+@ public
+const unsigned MAX_RECOVERY_STEPS = 4096
+
+# =========================================================================
+# Options, speculation marks, and parse result
+# =========================================================================
+# Frontend admission policy and finite resource budgets for one parse run.
+@ public
+class ParseOptions {
+    let bool allow_bodyless_functions
+    let diagnostic.Edition edition
+    let unsigned max_depth
+    let unsigned max_operators
+    let unsigned max_errors
+    let unsigned max_recovery_steps
+}
+
+# Default parse options matching `crates/radix-parser/src/lib.rs`.
+@ public
+fn default_parse_options() → ParseOptions {
+    return ParseOptions { allow_bodyless_functions ← false, edition ← diagnostic.edition_parse("balbus") ⁇ diagnostic.Balbus, max_depth ← MAX_PARSE_DEPTH, max_operators ← MAX_PARSE_OPERATORS, max_errors ← MAX_PARSE_ERRORS, max_recovery_steps ← MAX_RECOVERY_STEPS }
+}
+
+# Saved cursor and budget state for checkpoint/restore and speculative rollback.
+@ public
+class CursorMark {
+    let unsigned pos
+    let unsigned non_trivia_cursor
+    let unsigned diag_count
+    let unsigned folded_operators
+    let unsigned nesting_depth
+    let bool budget_exhausted
+    let unsigned recovery_steps
+}
+
+# Output of parsing one EOF-terminated `#5010` token stream.
+# A recovered `program` may accompany error diagnostics; inspect `parse_result_ok`.
+@ public
+class ParseResult {
+    let ast.Program program
+    let ast.AstStore ast
+    let list<diagnostic.Diagnostic> diagnostics
+    let symbol.Interner interner
+    let bool budget_exhausted
+}
+
+# Whether parsing produced zero error-severity diagnostics and stayed within budget.
+@ public
+fn parse_result_ok(ParseResult result) → bool {
+    if result.budget_exhausted then return false
+
+    for from result.diagnostics let diag {
+        if diagnostic.diagnostic_is_error(diag) then return false
+    }
+
+    return true
+}
+
+# =========================================================================
+# Token classification helpers (safe across modules on Faber 1.44.0)
+# =========================================================================
+fn span_of_token(token.Token tok) → span_mod.Span {
+    if tok.end ≺ tok.start then return span_mod.span_empty(tok.start)
+
+    return span_mod.span_new(tok.start, tok.end)
+}
+
+fn token_ident_sym(token.Token tok) → symbol.SymbolId ∪ none {
+    match tok.kind {
+        case Ident let symbol_id then return symbol_id
+        default then return null
+    }
+}
+
+fn token_is_eof(token.Token tok) → bool {
+    return tok.is_eof()
+}
+
+fn token_is_lbrace(token.Token tok) → bool {
+    match tok.kind {
+        case LBrace then return true
+        default then return false
+    }
+}
+
+fn token_is_rbrace(token.Token tok) → bool {
+    match tok.kind {
+        case RBrace then return true
+        default then return false
+    }
+}
+
+fn token_is_lparen(token.Token tok) → bool {
+    match tok.kind {
+        case LParen then return true
+        default then return false
+    }
+}
+
+fn token_is_rparen(token.Token tok) → bool {
+    match tok.kind {
+        case RParen then return true
+        default then return false
+    }
+}
+
+@ public
+fn token_is_lbracket(token.Token tok) → bool {
+    match tok.kind {
+        case LBracket then return true
+        default then return false
+    }
+}
+
+@ public
+fn token_is_rbracket(token.Token tok) → bool {
+    match tok.kind {
+        case RBracket then return true
+        default then return false
+    }
+}
+
+fn token_is_comma(token.Token tok) → bool {
+    match tok.kind {
+        case Comma then return true
+        default then return false
+    }
+}
+
+@ public
+fn token_is_colon(token.Token tok) → bool {
+    match tok.kind {
+        case Colon then return true
+        default then return false
+    }
+}
+
+fn token_is_semicolon(token.Token tok) → bool {
+    match tok.kind {
+        case Semicolon then return true
+        default then return false
+    }
+}
+
+fn token_is_dot(token.Token tok) → bool {
+    match tok.kind {
+        case Dot then return true
+        default then return false
+    }
+}
+
+fn token_is_at(token.Token tok) → bool {
+    match tok.kind {
+        case At then return true
+        default then return false
+    }
+}
+
+fn token_is_newline(token.Token tok) → bool {
+    match tok.kind {
+        case Newline then return true
+        default then return false
+    }
+}
+
+@ public
+fn token_is_line_comment(token.Token tok) → bool {
+    match tok.kind {
+        case LineComment let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn token_is_inline_comment(token.Token tok) → bool {
+    match tok.kind {
+        case InlineLineComment let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn token_is_superscript(token.Token tok) → bool {
+    match tok.kind {
+        case SuperscriptInt let ?, ? then return true
+        default then return false
+    }
+}
+
+fn token_is_statement_starter_word(string word) → bool {
+    if word ∈ ["module", "regio", "import", "importa", "let", "fixum", "mut", "varia", "const"] {
+        return true
+    }
+
+    if word ∈ ["fn", "functio", "kernel", "class", "genus", "interface", "implendum", "type", "typus", "enum", "ordo", "union", "discretio", "space", "spatium", "schema"] {
+        return true
+    }
+
+    if word ∈ ["main", "incipit", "incipiet", "pass", "tacet", "return", "redde", "if", "si", "for", "itera", "switch", "elige", "match", "discerne", "do", "fac", "guard", "custodi"] {
+        return true
+    }
+
+    return word ∈ ["throw", "iace", "panic", "mori", "assert", "adfirma", "require", "requirit", "reject", "reice", "break", "rumpe", "continue", "perge", "describe", "probandum", "test", "proba"]
+}
+
+fn to_index(unsigned value) → signed {
+    return value ↦ signed ⊥ 0
+}
+
+fn build_non_trivia_indices(list<token.Token> tokens) → list<unsigned> {
+    mut list<unsigned> out ← []
+    let unsigned total ↤ tokens.length()
+
+    for exclusive total let i {
+        let signed idx ← to_index(i)
+
+        if ¬ tokens[idx].is_trivia() {
+            out.append(i)
+        }
+    }
+
+    return out
+}
+
+fn find_first_ge(list<unsigned> indices, unsigned target) → unsigned {
+    mut unsigned lo ← 0
+    mut unsigned hi ↤ indices.length()
+
+    for ∞ while lo ≺ hi {
+        let unsigned mid ← lo + (hi - lo) / 2
+        let signed mid_s ← to_index(mid)
+
+        if indices[mid_s] ≺ target {
+            lo ← mid + 1
+        }
+        else {
+            hi ← mid
+        }
+    }
+
+    return lo
+}
+
+fn build_parse_diag(unsigned unit_id, string code, diagnostic.ParseErrorKind kind, span_mod.Span err_span, string message) → diagnostic.Diagnostic {
+    let diagnostic.Diagnostic base ← diagnostic.diagnostic_error(diagnostic.Parse)
+    let diagnostic.Diagnostic with_id ← diagnostic.diagnostic_with_diagnostic_id(diagnostic.diagnostic_with_code(base, code), code)
+    let diagnostic.Diagnostic with_kind ← diagnostic.diagnostic_with_parse_kind(with_id, kind)
+    let diagnostic.Diagnostic with_loc ← diagnostic.diagnostic_with_file_span(with_kind, unit_id, "", err_span)
+    return diagnostic.diagnostic_with_message(with_loc, message)
+}
+
+fn truncate_diags(list<diagnostic.Diagnostic> source, unsigned keep) → list<diagnostic.Diagnostic> {
+    mut list<diagnostic.Diagnostic> out ← []
+    let unsigned limit ← when keep ≼ source.length() ↦ unsigned ⊥ 0 then keep else source.length() ↦ unsigned ⊥ 0
+
+    for exclusive limit let i {
+        let signed idx ← to_index(i)
+        out.append(source[idx])
+    }
+
+    return out
+}
+
+# =========================================================================
+# Parser cursor, budgets, recovery, and typed leaf boundaries
+# =========================================================================
+@ public
+class Parser {
+    let ids.UnitId unit
+    let list<token.Token> tokens
+    let list<unsigned> non_trivia_indices
+    let ParseOptions options
+    mut symbol.Interner interner
+    mut ast.AstStore ast
+    mut unsigned pos = 0
+    mut unsigned non_trivia_cursor = 0
+    mut unsigned nesting_depth = 0
+    mut unsigned folded_operators = 0
+    mut unsigned recovery_steps = 0
+    mut bool budget_exhausted = false
+    mut list<diagnostic.Diagnostic> diagnostics = []
+
+    fn unit_unsigned() → unsigned {
+        if self.unit.raw ≺ 0 then return 0
+
+        return self.unit.raw ↦ unsigned ⊥ 0
+    }
+
+    fn token_count() → unsigned {
+        return self.tokens.length() ↦ unsigned ⊥ 0
+    }
+
+    fn eof_fallback() → token.Token {
+        let unsigned count ← self.token_count()
+
+        if count ≡ 0 then return token.token_eof(0)
+
+        let unsigned last_pos ← count - 1
+        let signed last_idx ← to_index(last_pos)
+        return token.token_eof(self.tokens[last_idx].end)
+    }
+
+    fn token_at_raw(unsigned index) → token.Token {
+        let unsigned count ← self.token_count()
+
+        if index ≽ count then return self.eof_fallback()
+
+        let signed idx ← to_index(index)
+        return self.tokens[idx]
+    }
+
+    fn sync_non_trivia_cursor() → void {
+        self.non_trivia_cursor ← find_first_ge(self.non_trivia_indices, self.pos)
+    }
+
+    fn effective_non_trivia_start() → unsigned {
+        let unsigned count ↤ self.non_trivia_indices.length()
+
+        if self.non_trivia_cursor ≺ count {
+            let signed cur_s ← to_index(self.non_trivia_cursor)
+            let bool ge_pos ← self.non_trivia_indices[cur_s] ≽ self.pos
+            let bool prev_lt ← self.non_trivia_cursor ≡ 0 or self.non_trivia_indices[cur_s - 1] ≺ self.pos
+
+            if ge_pos and prev_lt then return self.non_trivia_cursor
+        }
+
+        return find_first_ge(self.non_trivia_indices, self.pos)
+    }
+
+    # Peek at the raw current token without skipping trivia.
+    fn peek_raw() → token.Token {
+        return self.token_at_raw(self.pos)
+    }
+
+    # Peek at the raw token `offset` positions ahead without skipping trivia.
+    fn peek_raw_at(unsigned offset) → token.Token {
+        return self.token_at_raw(self.pos + offset)
+    }
+
+    # Peek at the non-trivia grammar token `offset` steps ahead.
+    fn peek_at(unsigned offset) → token.Token {
+        let unsigned start ← self.effective_non_trivia_start()
+        let unsigned target ← start + offset
+        let unsigned count ↤ self.non_trivia_indices.length()
+
+        if target ≽ count then return self.eof_fallback()
+
+        let signed idx_s ← to_index(target)
+        return self.token_at_raw(self.non_trivia_indices[idx_s])
+    }
+
+    # Peek at the current non-trivia grammar token.
+    fn peek() → token.Token {
+        return self.peek_at(0)
+    }
+
+    # Whether grammar lookahead has reached EOF (skipping trailing trivia).
+    fn is_at_end() → bool {
+        return token_is_eof(self.peek())
+    }
+
+    # Whether the raw cursor has reached the end of the token list.
+    fn is_raw_at_end() → bool {
+        return self.pos ≽ self.token_count()
+    }
+
+    # Span of the next non-trivia grammar token.
+    fn current_span() → span_mod.Span {
+        return span_of_token(self.peek())
+    }
+
+    # Span of the most recently consumed raw token, or empty span 0..0 at start.
+    fn previous_span() → span_mod.Span {
+        if self.pos ≡ 0 then return span_mod.span_default()
+
+        return span_of_token(self.token_at_raw(self.pos - 1))
+    }
+
+    # Resolve an identifier token spelling in this parser's interner.
+    fn ident_text(token.Token tok) → string ∪ none {
+        let symbol.SymbolId ∪ none sym ← token_ident_sym(tok)
+
+        if sym ⊨ none then return null
+
+        return self.interner.resolve(sym)
+    }
+
+    # Whether `tok` is an identifier matching an exact spelling.
+    fn token_is_word(token.Token tok, string expected) → bool {
+        let string ∪ none text ← self.ident_text(tok)
+
+        if text ⊨ none then return false
+
+        return text ≡ expected
+    }
+
+    # Whether the current non-trivia token is an identifier matching `expected`.
+    fn check_word(string expected) → bool {
+        return self.token_is_word(self.peek(), expected)
+    }
+
+    # Whether the current non-trivia token matches either of two spellings (`en` / `la`).
+    fn check_word_pair(string en_word, string la_word) → bool {
+        let string ∪ none text ← self.ident_text(self.peek())
+
+        if text ⊨ none then return false
+
+        return text ≡ en_word or text ≡ la_word
+    }
+
+    # Whether a raw newline occurs between `self.pos` and the next non-trivia token.
+    fn raw_newline_before_next_word() → bool {
+        let unsigned start ← self.effective_non_trivia_start()
+        let unsigned count ↤ self.non_trivia_indices.length()
+        let unsigned limit ← when start ≺ count then self.non_trivia_indices[start ↦ signed ⊥ 0] else self.token_count()
+
+        for range self.pos ‥ limit let i {
+            if token_is_newline(self.token_at_raw(i)) then return true
+        }
+
+        return false
+    }
+
+    # Consume one raw token, preserving trivia. Stops safely at end of stream.
+    fn advance_raw() → token.Token {
+        let token.Token tok ← self.peek_raw()
+
+        if self.pos ≺ self.token_count() {
+            self.pos ↑
+
+            if self.non_trivia_cursor ≺ (self.non_trivia_indices.length() ↦ unsigned ⊥ 0) {
+                let signed cur_s ← to_index(self.non_trivia_cursor)
+
+                if self.non_trivia_indices[cur_s] ≺ self.pos {
+                    self.non_trivia_cursor ↑
+                }
+            }
+        }
+
+        return tok
+    }
+
+    # Consume the next non-trivia grammar token (never advances past EOF).
+    fn advance() → token.Token {
+        self.sync_non_trivia_cursor()
+        let unsigned count ↤ self.non_trivia_indices.length()
+
+        if self.non_trivia_cursor ≽ count then return self.eof_fallback()
+
+        let signed idx_s ← to_index(self.non_trivia_cursor)
+        let unsigned tok_idx ← self.non_trivia_indices[idx_s]
+        let token.Token tok ← self.token_at_raw(tok_idx)
+
+        if token_is_eof(tok) {
+            self.pos ← tok_idx
+            return tok
+        }
+
+        self.pos ← tok_idx + 1
+        self.non_trivia_cursor ↑
+        return tok
+    }
+
+    # Save cursor and budget state for rollback.
+    fn checkpoint() → CursorMark {
+        return CursorMark { pos ← self.pos, non_trivia_cursor ← self.non_trivia_cursor, diag_count ← self.diagnostics.length() ↦ unsigned ⊥ 0, folded_operators ← self.folded_operators, nesting_depth ← self.nesting_depth, budget_exhausted ← self.budget_exhausted, recovery_steps ← self.recovery_steps }
+    }
+
+    # Restore cursor and diagnostic position without refunding budget exhaustion.
+    fn restore(CursorMark mark) → void {
+        self.pos ← mark.pos
+        self.non_trivia_cursor ← mark.non_trivia_cursor
+        self.nesting_depth ← mark.nesting_depth
+        self.diagnostics ← truncate_diags(self.diagnostics, mark.diag_count)
+    }
+
+    # Full rollback for discarded speculative grammar alternatives.
+    fn discard_speculation(CursorMark mark) → void {
+        self.restore(mark)
+        self.folded_operators ← mark.folded_operators
+        self.budget_exhausted ← mark.budget_exhausted
+        self.recovery_steps ← mark.recovery_steps
+    }
+
+    # Append a structured diagnostic, tripping the error budget once capped.
+    fn record_diagnostic(diagnostic.Diagnostic diag) → void {
+        let unsigned current ↤ self.diagnostics.length()
+
+        if current ≽ self.options.max_errors {
+            self.budget_exhausted ← true
+            return
+        }
+
+        self.diagnostics.append(diag)
+
+        if self.diagnostics.length() ↦ unsigned ⊥ 0 ≽ self.options.max_errors {
+            self.budget_exhausted ← true
+        }
+    }
+
+    # Record a parse error diagnostic at the supplied span_mod.
+    fn record_error(string code, diagnostic.ParseErrorKind kind, span_mod.Span err_span, string message) → void {
+        self.record_diagnostic(build_parse_diag(self.unit_unsigned(), code, kind, err_span, message))
+    }
+
+    # Enter one recursive grammar level; returns false and exhausts budget if too deep.
+    fn enter_nested(diagnostic.ParseErrorKind kind, span_mod.Span err_span) → bool {
+        if self.budget_exhausted then return false
+
+        self.nesting_depth ↑
+
+        if self.nesting_depth ≻ self.options.max_depth {
+            self.nesting_depth ↓
+            self.record_error("E0357", kind, err_span, "parse nesting depth exceeded budget (§)"(self.options.max_depth))
+            self.budget_exhausted ← true
+            return false
+        }
+
+        return true
+    }
+
+    # Release one recursive grammar level entered via `enter_nested`.
+    fn leave_nested() → void {
+        if self.nesting_depth ≻ 0 {
+            self.nesting_depth ↓
+        }
+    }
+
+    # Charge one binary/postfix fold step against the expression budget.
+    fn charge_fold(span_mod.Span err_span) → bool {
+        if self.budget_exhausted then return false
+
+        self.folded_operators ↑
+
+        if self.folded_operators ≻ self.options.max_operators {
+            self.record_error("E0357", diagnostic.ExpressionInvalid, err_span, "expression operator budget exceeded (§)"(self.options.max_operators))
+            self.budget_exhausted ← true
+            return false
+        }
+
+        return true
+    }
+
+    # Ensure a loop body moved the raw cursor forward; forces a step when stalled.
+    fn ensure_progress(unsigned before_pos, string context) → bool {
+        if self.pos ≻ before_pos then return true
+
+        if self.is_at_end() then return false
+
+        let span_mod.Span here ← self.current_span()
+        self.record_error("E0357", diagnostic.Unexpected, here, "parser recovery forced progress in §"(context))
+        self.advance()
+        return true
+    }
+
+    # Charge one recovery iteration against the finite recovery budget.
+    fn charge_recovery_step(span_mod.Span err_span) → bool {
+        if self.budget_exhausted then return false
+
+        self.recovery_steps ↑
+
+        if self.recovery_steps ≻ self.options.max_recovery_steps {
+            self.record_error("E0357", diagnostic.StatementInvalid, err_span, "parser recovery step budget exceeded (§)"(self.options.max_recovery_steps))
+            self.budget_exhausted ← true
+            return false
+        }
+
+        return true
+    }
+
+    # Consume one word if matched; leaves cursor unchanged otherwise.
+    fn eat_word_pair(string en_word, string la_word) → bool {
+        if ¬ self.check_word_pair(en_word, la_word) then return false
+
+        self.advance()
+        return true
+    }
+
+    # Consume `{` if present.
+    fn eat_lbrace() → bool {
+        if ¬ token_is_lbrace(self.peek()) then return false
+
+        self.advance()
+        return true
+    }
+
+    # Consume `}` if present.
+    fn eat_rbrace() → bool {
+        if ¬ token_is_rbrace(self.peek()) then return false
+
+        self.advance()
+        return true
+    }
+
+    # Consume `(` if present.
+    fn eat_lparen() → bool {
+        if ¬ token_is_lparen(self.peek()) then return false
+
+        self.advance()
+        return true
+    }
+
+    # Consume `)` if present.
+    fn eat_rparen() → bool {
+        if ¬ token_is_rparen(self.peek()) then return false
+
+        self.advance()
+        return true
+    }
+
+    # Consume `.` if present.
+    fn eat_dot() → bool {
+        if ¬ token_is_dot(self.peek()) then return false
+
+        self.advance()
+        return true
+    }
+
+    # Require `{`, recording a diagnostic without consuming on mismatch.
+    fn expect_lbrace() → token.Token ∪ none {
+        if token_is_lbrace(self.peek()) then return self.advance()
+
+        self.record_error("E0357", diagnostic.BlockAbsent, self.current_span(), "expected '{'")
+        return null
+    }
+
+    # Require `}`, recording a diagnostic without consuming on mismatch.
+    fn expect_rbrace() → token.Token ∪ none {
+        if token_is_rbrace(self.peek()) then return self.advance()
+
+        self.record_error("E0357", diagnostic.UnterminatedGroup, self.current_span(), "expected '}' to close block")
+        return null
+    }
+
+    # Collect leading `#` comments and line breaks in exact source order.
+    fn parse_leading_trivia() → list<trivia.Trivia> {
+        mut list<trivia.Trivia> out ← []
+
+        for ∞ while ¬ self.is_raw_at_end() {
+            let token.Token raw ← self.peek_raw()
+
+            match raw.kind {
+                case LineComment let symbol_id {
+                    self.advance_raw()
+                    out.append(trivia.trivia_comment(symbol_id, span_of_token(raw)))
+                }
+                case Newline {
+                    self.advance_raw()
+                    out.append(trivia.trivia_newline(span_of_token(raw)))
+                }
+                default then break
+            }
+        }
+
+        return out
+    }
+
+    # Consume an inline trailing comment only at a verified statement boundary.
+    fn parse_inline_comment() → trivia.CommentLine ∪ none {
+        let token.Token raw ← self.peek_raw()
+
+        match raw.kind {
+            case InlineLineComment let symbol_id {
+                self.advance_raw()
+                return trivia.comment_line_new(symbol_id, span_of_token(raw))
+            }
+            default then return null
+        }
+    }
+
+    # Collect trivia directly before a closing `}` or EOF boundary.
+    fn parse_block_end_trivia() → list<trivia.Trivia> {
+        return self.parse_leading_trivia()
+    }
+
+    # Whether the current non-trivia token is a safe statement recovery boundary.
+    fn at_recovery_boundary(bool stop_at_rbrace) → bool {
+        let token.Token tok ← self.peek()
+
+        if token_is_eof(tok) then return true
+
+        if token_is_at(tok) or token_is_lbrace(tok) or token_is_semicolon(tok) then return true
+
+        if token_is_rbrace(tok) then return stop_at_rbrace
+
+        let string ∪ none word ← self.ident_text(tok)
+
+        if word ⊨ none then return false
+
+        return token_is_statement_starter_word(word)
+    }
+
+    # Skip tokens forward until a safe restart boundary or EOF.
+    # Returns the number of non-trivia tokens consumed.
+    fn synchronize(bool stop_at_rbrace) → unsigned {
+        mut unsigned skipped ← 0
+
+        if self.at_recovery_boundary(stop_at_rbrace) then return 0
+
+        if ¬ self.charge_recovery_step(self.current_span()) then return 0
+
+        self.advance()
+        skipped ↑
+
+        for ∞ while ¬ self.is_at_end() and ¬ self.budget_exhausted {
+            if self.at_recovery_boundary(stop_at_rbrace) then return skipped
+
+            if ¬ self.charge_recovery_step(self.current_span()) then return skipped
+
+            let unsigned before ← self.pos
+            self.advance()
+            skipped ↑
+
+            if ¬ self.ensure_progress(before, "synchronize") then return skipped
+        }
+
+        return skipped
+    }
+
+    # Parse a primary expression or superscript/member/call postfix chain.
+    # `#5217`: `SuperscriptInt` emits `SuperscriptPowerExpr`, never `CallExpr`.
+    fn parse_primary_expr(ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        let token.Token tok ← self.peek()
+        let span_mod.Span tok_span ← span_of_token(tok)
+
+        match tok.kind {
+            case Ident let symbol_id {
+                self.advance()
+                return self.ast.insert_expr(ast.make_ident_expr(ast.ident_new(symbol_id, tok_span)), parent)
+            }
+            case Integer let value {
+                self.advance()
+                return self.ast.insert_expr(ast.make_lit_int_expr(value, tok_span), parent)
+            }
+            case StringLit let symbol_id {
+                self.advance()
+                let ast.ExprKind kind ← variant LiteralExpr { literal ← variant LitString { text ← symbol_id } }
+                return self.ast.insert_expr(ast.expr_node_new(kind, tok_span), parent)
+            }
+            default then return null
+        }
+    }
+
+    fn parse_call_args(ids.NodeId ∪ none parent) → list<ast.Argument> ⇥ storage.StorageError {
+        mut list<ast.Argument> args ← []
+        self.advance()
+
+        if self.eat_rparen() then return args
+
+        for ∞ while ¬ self.is_at_end() and ¬ self.budget_exhausted {
+            let unsigned before ← self.pos
+            let ids.ExprId ∪ none arg_expr ← self.parse_expr(parent)
+
+            if arg_expr ⊭ none {
+                let span_mod.Span arg_span ← self.ast.expr(arg_expr).span
+                args.append(ast.make_argument(arg_expr, arg_span))
+            }
+
+            if token_is_comma(self.peek()) {
+                self.advance()
+            }
+            elif self.eat_rparen() {
+                return args
+            }
+            else {
+                self.record_error("E0357", diagnostic.CallArgumentInvalid, self.current_span(), "expected ',' or ')' in call arguments")
+                return args
+            }
+
+            if ¬ self.ensure_progress(before, "call_args") then return args
+        }
+
+        return args
+    }
+
+    fn parse_postfix_step(ids.ExprId current, ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        let token.Token next ← self.peek()
+        let span_mod.Span base_span ← self.ast.expr(current).span
+
+        match next.kind {
+            case SuperscriptInt let negative, value {
+                if ¬ self.charge_fold(span_of_token(next)) then return null
+
+                self.advance()
+                let span_mod.Span exp_span ← span_of_token(next)
+                let span_mod.Span merged ← span_mod.span_merge(base_span, exp_span)
+                return ast.insert_superscript_power(self.ast, current, ast.superscript_sign_from_negative(negative), value, exp_span, merged, parent)
+            }
+            case Dot {
+                if ¬ self.charge_fold(span_of_token(next)) then return null
+
+                self.advance()
+                let token.Token member_tok ← self.peek()
+                let symbol.SymbolId ∪ none sym ← token_ident_sym(member_tok)
+
+                if sym ⊨ none {
+                    self.record_error("E0357", diagnostic.MemberAccessInvalid, self.current_span(), "expected member identifier after '.'")
+                    return null
+                }
+
+                self.advance()
+                let span_mod.Span member_span ← span_of_token(member_tok)
+                let span_mod.Span merged ← span_mod.span_merge(base_span, member_span)
+                return self.ast.insert_expr(ast.make_member_expr(current, ast.ident_new(sym, member_span), merged), parent)
+            }
+            case LParen {
+                if ¬ self.charge_fold(span_of_token(next)) then return null
+
+                let list<ast.Argument> args ← self.parse_call_args(parent)
+                let span_mod.Span merged ← span_mod.span_merge(base_span, self.previous_span())
+                return self.ast.insert_expr(ast.make_call_expr(current, [], args, merged), parent)
+            }
+            default then return null
+        }
+    }
+
+    # Typed expression reader boundary for leaf `#5016` (supports `#5217` powers and calls).
+    fn parse_expr(ids.NodeId ∪ none parent) → ids.ExprId ∪ none ⇥ storage.StorageError {
+        if ¬ self.enter_nested(diagnostic.ExpressionInvalid, self.current_span()) then return null
+
+        let ids.ExprId ∪ none primary ← self.parse_primary_expr(parent)
+
+        if primary ⊨ none {
+            self.leave_nested()
+            return null
+        }
+
+        mut ids.ExprId current ← copy primary
+
+        for ∞ while ¬ self.is_at_end() and ¬ self.budget_exhausted {
+            let ids.ExprId ∪ none stepped ← self.parse_postfix_step(current, parent)
+
+            if stepped ⊨ none then break
+
+            current ← stepped
+        }
+
+        self.leave_nested()
+        return current
+    }
+
+    # Parse a braced block `{ ... }`, retaining opener/end trivia and recovering finitely.
+    # Empty blocks store `statements = []` and never synthesize a `PassStmt`.
+    fn parse_block(ids.NodeId ∪ none parent) → ast.BlockStmt ∪ none ⇥ storage.StorageError {
+        let token.Token ∪ none open_tok ← self.expect_lbrace()
+
+        if open_tok ⊨ none then return null
+
+        let span_mod.Span open_span ← span_of_token(open_tok)
+
+        if ¬ self.enter_nested(diagnostic.StatementInvalid, open_span) then return null
+
+        let trivia.CommentLine ∪ none opener_comment ← self.parse_inline_comment()
+        mut list<ids.StmtId> stmts ← []
+
+        for ∞ while ¬ self.is_at_end() and ¬ token_is_rbrace(self.peek()) and ¬ self.budget_exhausted {
+            let unsigned before ← self.pos
+            let ids.StmtId ∪ none parsed ← self.parse_statement(parent)
+
+            if parsed ⊭ none {
+                stmts.append(parsed)
+            }
+            else {
+                self.synchronize(true)
+            }
+
+            if ¬ self.ensure_progress(before, "block") then break
+        }
+
+        let list<trivia.Trivia> end_trivia ← self.parse_block_end_trivia()
+        let token.Token ∪ none close_tok ← self.expect_rbrace()
+        let span_mod.Span close_span ← when close_tok ⊭ none then span_of_token(close_tok) else self.previous_span()
+        self.leave_nested()
+        return ast.block_stmt_new(stmts, end_trivia, opener_comment, span_mod.span_merge(open_span, close_span))
+    }
+
+    fn parse_entry_stmt(list<trivia.Trivia> leading_trivia, bool is_async) → ids.StmtId ∪ none ⇥ storage.StorageError {
+        let span_mod.Span start_span ← span_of_token(self.advance())
+        let bool async_flag ← is_async or self.eat_word_pair("async", "fiet")
+        let ast.BlockStmt ∪ none body ← self.parse_block(null)
+
+        if body ⊨ none then return null
+
+        let trivia.CommentLine ∪ none trailing ← self.parse_inline_comment()
+        let span_mod.Span full_span ← span_mod.span_merge(start_span, body.span)
+        let ast.StmtNode node ← ast.make_entry_stmt(async_flag, ast.body_block(body), null, null, full_span, leading_trivia, trailing)
+        return self.ast.insert_stmt(node, null)
+    }
+
+    fn parse_pass_stmt(list<trivia.Trivia> leading_trivia) → ids.StmtId ⇥ storage.StorageError {
+        let span_mod.Span pass_span ← span_of_token(self.advance())
+        let trivia.CommentLine ∪ none trailing ← self.parse_inline_comment()
+        return self.ast.insert_stmt(ast.make_pass_stmt(pass_span, leading_trivia, trailing), null)
+    }
+
+    # Typed statement reader boundary for leaves `#5018`–`#5020`.
+    # Directly handles entry blocks (`main`/`incipit`/`incipiet`), explicit `pass`/`tacet`,
+    # nested blocks, and expression statements (including `#5217` `SuperscriptPower`).
+    fn parse_statement(ids.NodeId ∪ none parent) → ids.StmtId ∪ none ⇥ storage.StorageError {
+        let list<trivia.Trivia> leading ← self.parse_leading_trivia()
+
+        if self.is_at_end() or token_is_rbrace(self.peek()) then return null
+
+        if self.check_word_pair("main", "incipit") then return self.parse_entry_stmt(leading, false)
+
+        if self.check_word_pair("incipiet", "incipiet") then return self.parse_entry_stmt(leading, true)
+
+        if self.check_word_pair("pass", "tacet") then return self.parse_pass_stmt(leading)
+
+        if token_is_lbrace(self.peek()) {
+            let ast.BlockStmt ∪ none blk ← self.parse_block(parent)
+
+            if blk ⊨ none then return null
+
+            let trivia.CommentLine ∪ none trailing ← self.parse_inline_comment()
+            let ast.StmtKind kind ← variant BlockStmtNode { block ← blk }
+            return self.ast.insert_stmt(ast.stmt_node_new(kind, blk.span, [], leading, trailing), parent)
+        }
+
+        let ids.ExprId ∪ none expr ← self.parse_expr(parent)
+
+        if expr ⊭ none {
+            let span_mod.Span expr_span ← self.ast.expr(expr).span
+            let trivia.CommentLine ∪ none trailing ← self.parse_inline_comment()
+            let ast.StmtKind kind ← variant ExprStmt { expr ← expr }
+            let ids.StmtId sid ← self.ast.insert_stmt(ast.stmt_node_new(kind, expr_span, [], leading, trailing), parent)
+            self.ast.append_child(sid.node, expr.node)
+            return sid
+        }
+
+        self.record_error("E0357", diagnostic.StatementInvalid, self.current_span(), "unexpected token at statement boundary")
+        return null
+    }
+
+    # Parse a complete EOF-terminated token stream into a `ParseResult`.
+    fn parse_program() → ParseResult ⇥ storage.StorageError {
+        let span_mod.Span start_span ← self.current_span()
+        mut list<ids.StmtId> stmts ← []
+
+        for ∞ while ¬ self.is_at_end() and ¬ self.budget_exhausted {
+            let unsigned before ← self.pos
+            let ids.StmtId ∪ none parsed ← self.parse_statement(null)
+
+            if parsed ⊭ none {
+                stmts.append(parsed)
+            }
+            else {
+                self.synchronize(false)
+            }
+
+            if ¬ self.ensure_progress(before, "program") then break
+        }
+
+        let list<trivia.Trivia> end_trivia ← self.parse_block_end_trivia()
+        let span_mod.Span end_span ← self.previous_span()
+        let span_mod.Span prog_span ← when stmts.length() ≡ 0 and end_trivia.length() ≡ 0 then start_span else span_mod.span_merge(start_span, end_span)
+        let ast.Program program ← ast.program_new(self.unit, null, stmts, [], end_trivia, prog_span)
+        return ParseResult { program ← program, ast ← self.ast, diagnostics ← self.diagnostics, interner ← self.interner, budget_exhausted ← self.budget_exhausted }
+    }
+}
+
+# Construct a parser for one unit's EOF-terminated `#5010` token stream.
+@ public
+fn parser_new(ids.UnitId unit, list<token.Token> tokens, symbol.Interner interner, ParseOptions options) → Parser {
+    return Parser { unit ← unit, tokens ← tokens, non_trivia_indices ← build_non_trivia_indices(tokens), options ← options, interner ← interner, ast ← ast.make_ast_store(unit) }
+}
+
+# Convenience entry point parsing with explicit `ParseOptions`.
+@ public
+fn parse_tokens(ids.UnitId unit, list<token.Token> tokens, symbol.Interner interner, ParseOptions options) → ParseResult ⇥ storage.StorageError {
+    mut Parser parser ← parser_new(unit, tokens, interner, options)
+    return parser.parse_program()
+}
+
+# Convenience entry point parsing with default budgets and options.
+@ public
+fn parse_tokens_default(ids.UnitId unit, list<token.Token> tokens, symbol.Interner interner) → ParseResult ⇥ storage.StorageError {
+    return parse_tokens(unit, tokens, interner, default_parse_options())
+}
+
++++ faber test
+import from "radix-diagnostics:diagnostic"
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "radix-lexer:token"
+import from "radix-syntax:ast"
+import from "radix-syntax:ids"
+import from "radix-syntax:trivia"
+
+describe "D3 parser cursor, trivia, recovery, and #5217" {
+    test "parses empty token stream into empty program with zero errors" {
+        let ids.UnitId unit ← ids.make_unit_id(0)
+        let symbol.Interner interner ← symbol.interner_new(0)
+        let list<token.Token> tokens ← [token.token_eof(0)]
+
+        do {
+            let ParseResult res ← parse_tokens_default(unit, tokens, interner)
+            assert parse_result_ok(res)
+            assert ast.program_is_empty(res.program)
+            assert res.program.end_trivia.length() ≡ 0
+            assert res.ast.node_count() ≡ 0
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "retains leading, opener, inline trailing, and EOF comments" {
+        let ids.UnitId unit ← ids.make_unit_id(1)
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let symbol.SymbolId c_lead ← interner.intern(" leading")
+        let symbol.SymbolId c_open ← interner.intern(" opener")
+        let symbol.SymbolId c_trail ← interner.intern(" trailing")
+        let symbol.SymbolId c_end ← interner.intern(" eof")
+        let symbol.SymbolId main_sym ← interner.intern("main")
+        let symbol.SymbolId pass_sym ← interner.intern("pass")
+
+        let list<token.Token> tokens ← [
+            token.token_line_comment(c_lead, 0, 9),
+            token.token_newline(9, 10),
+            token.token_ident(main_sym, 10, 14),
+            token.token_new(variant LBrace, 15, 16),
+            token.token_inline_comment(c_open, 17, 25),
+            token.token_newline(25, 26),
+            token.token_ident(pass_sym, 30, 34),
+            token.token_inline_comment(c_trail, 35, 45),
+            token.token_newline(45, 46),
+            token.token_new(variant RBrace, 46, 47),
+            token.token_newline(47, 48),
+            token.token_line_comment(c_end, 48, 53),
+            token.token_eof(53)
+        ]
+
+        do {
+            let ParseResult res ← parse_tokens_default(unit, tokens, interner)
+            assert parse_result_ok(res)
+            assert res.program.statements.length() ≡ 1
+            assert trivia.count_comments(res.program.end_trivia) ≡ 1
+
+            let ast.StmtNode entry_node ← res.ast.stmt(res.program.statements[0])
+            assert trivia.count_comments(entry_node.leading_trivia) ≡ 1
+
+            mut bool saw_opener ← false
+            mut bool saw_explicit_pass ← false
+            mut bool saw_trailing ← false
+
+            match entry_node.kind {
+                case EntryStmt let ?, body, ?, ? {
+                    match body {
+                        case BodyBlock let blk {
+                            saw_opener ← blk.opener_comment ⊭ none
+                            saw_explicit_pass ← blk.statements.length() ≡ 1 and ast.stmt_is_pass(res.ast, blk.statements[0])
+
+                            if saw_explicit_pass {
+                                let ast.StmtNode pass_node ← res.ast.stmt(blk.statements[0])
+                                saw_trailing ← pass_node.trailing_comment ⊭ none
+                            }
+                        }
+                        default then pass
+                    }
+                }
+                default then pass
+            }
+
+            assert saw_opener
+            assert saw_explicit_pass
+            assert saw_trailing
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "distinguishes empty block from explicit pass no-op" {
+        let ids.UnitId unit ← ids.make_unit_id(2)
+        let symbol.Interner interner ← symbol.interner_new(2)
+        let symbol.SymbolId main_sym ← interner.intern("main")
+        let symbol.SymbolId pass_sym ← interner.intern("pass")
+
+        let list<token.Token> tokens ← [
+            token.token_ident(main_sym, 0, 4),
+            token.token_new(variant LBrace, 5, 6),
+            token.token_new(variant RBrace, 6, 7),
+            token.token_newline(7, 8),
+            token.token_ident(pass_sym, 8, 12),
+            token.token_eof(12)
+        ]
+
+        do {
+            let ParseResult res ← parse_tokens_default(unit, tokens, interner)
+            assert parse_result_ok(res)
+            assert res.program.statements.length() ≡ 2
+
+            let ast.StmtNode entry_node ← res.ast.stmt(res.program.statements[0])
+            mut bool block_empty ← false
+
+            match entry_node.kind {
+                case EntryStmt let ?, body, ?, ? {
+                    match body {
+                        case BodyBlock let blk then block_empty ← ast.block_is_empty(blk)
+                        default then pass
+                    }
+                }
+                default then pass
+            }
+
+            assert block_empty
+            assert ¬ ast.stmt_is_pass(res.ast, res.program.statements[0])
+            assert ast.stmt_is_pass(res.ast, res.program.statements[1])
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "recovers finitely on unclosed block without hanging" {
+        let ids.UnitId unit ← ids.make_unit_id(3)
+        let symbol.Interner interner ← symbol.interner_new(3)
+        let symbol.SymbolId main_sym ← interner.intern("main")
+        let symbol.SymbolId pass_sym ← interner.intern("pass")
+
+        let list<token.Token> tokens ← [
+            token.token_ident(main_sym, 0, 4),
+            token.token_new(variant LBrace, 5, 6),
+            token.token_ident(pass_sym, 7, 11),
+            token.token_eof(11)
+        ]
+
+        do {
+            let ParseResult res ← parse_tokens_default(unit, tokens, interner)
+            assert ¬ parse_result_ok(res)
+            assert res.diagnostics.length() ≽ 1
+            assert res.program.statements.length() ≡ 1
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "parses #5217 SuperscriptPower (positive and negative) separately from method call" {
+        let ids.UnitId unit ← ids.make_unit_id(4)
+        let symbol.Interner interner ← symbol.interner_new(4)
+        let symbol.SymbolId x_sym ← interner.intern("x")
+        let symbol.SymbolId spoof_sym ← interner.intern("__faber_glyph_power")
+
+        let list<token.Token> tokens ← [
+            token.token_ident(x_sym, 0, 1),
+            token.token_new(variant SuperscriptInt { negative ← false, value ← 2 ∷ u64 }, 1, 3),
+            token.token_newline(3, 4),
+            token.token_ident(x_sym, 4, 5),
+            token.token_new(variant SuperscriptInt { negative ← true, value ← 12 ∷ u64 }, 5, 11),
+            token.token_newline(11, 12),
+            token.token_ident(x_sym, 12, 13),
+            token.token_new(variant Dot, 13, 14),
+            token.token_ident(spoof_sym, 14, 33),
+            token.token_new(variant LParen, 33, 34),
+            token.token_integer(2 ∷ u64, 34, 35),
+            token.token_new(variant RParen, 35, 36),
+            token.token_eof(36)
+        ]
+
+        do {
+            let ParseResult res ← parse_tokens_default(unit, tokens, interner)
+            assert parse_result_ok(res)
+            assert res.program.statements.length() ≡ 3
+
+            mut ids.ExprId ∪ none e0 ← null
+            mut ids.ExprId ∪ none e1 ← null
+            mut ids.ExprId ∪ none e2 ← null
+
+            let ast.StmtNode s0 ← res.ast.stmt(res.program.statements[0])
+            let ast.StmtNode s1 ← res.ast.stmt(res.program.statements[1])
+            let ast.StmtNode s2 ← res.ast.stmt(res.program.statements[2])
+
+            match s0.kind {
+                case ExprStmt let expr then e0 ← expr
+                default then pass
+            }
+
+            match s1.kind {
+                case ExprStmt let expr then e1 ← expr
+                default then pass
+            }
+
+            match s2.kind {
+                case ExprStmt let expr then e2 ← expr
+                default then pass
+            }
+
+            assert e0 ⊭ none and ast.expr_is_superscript_power(res.ast, e0) and ¬ ast.expr_is_call(res.ast, e0)
+            assert e1 ⊭ none and ast.expr_is_superscript_power(res.ast, e1) and ¬ ast.expr_is_call(res.ast, e1)
+            assert e2 ⊭ none and ast.expr_is_call(res.ast, e2) and ¬ ast.expr_is_superscript_power(res.ast, e2)
+
+            mut bool pos_ok ← false
+            let ast.ExprNode e0_node ← res.ast.expr(e0)
+
+            match e0_node.kind {
+                case SuperscriptPowerExpr let ?, sign, magnitude, exponent_span {
+                    pos_ok ← ¬ ast.superscript_is_negative(sign) and magnitude ≡ (2 ∷ u64) and span_mod.span_eq(exponent_span, span_mod.span_new(1, 3))
+                }
+                default then pass
+            }
+
+            assert pos_ok
+
+            mut bool neg_ok ← false
+            let ast.ExprNode e1_node ← res.ast.expr(e1)
+
+            match e1_node.kind {
+                case SuperscriptPowerExpr let ?, sign, magnitude, exponent_span {
+                    neg_ok ← ast.superscript_is_negative(sign) and magnitude ≡ (12 ∷ u64) and span_mod.span_eq(exponent_span, span_mod.span_new(5, 11))
+                }
+                default then pass
+            }
+
+            assert neg_ok
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "chains superscript powers left-associatively with deterministic IDs" {
+        let symbol.Interner i_a ← symbol.interner_new(8)
+        let symbol.SymbolId x_a ← i_a.intern("x")
+        let list<token.Token> tokens_a ← [
+            token.token_ident(x_a, 0, 1),
+            token.token_new(variant SuperscriptInt { negative ← false, value ← 2 ∷ u64 }, 1, 3),
+            token.token_new(variant SuperscriptInt { negative ← false, value ← 3 ∷ u64 }, 3, 5),
+            token.token_eof(5)
+        ]
+
+        let symbol.Interner i_b ← symbol.interner_new(9)
+        let symbol.SymbolId x_b ← i_b.intern("x")
+        let list<token.Token> tokens_b ← [
+            token.token_ident(x_b, 0, 1),
+            token.token_new(variant SuperscriptInt { negative ← false, value ← 2 ∷ u64 }, 1, 3),
+            token.token_new(variant SuperscriptInt { negative ← false, value ← 3 ∷ u64 }, 3, 5),
+            token.token_eof(5)
+        ]
+
+        do {
+            let ParseResult ra ← parse_tokens_default(ids.make_unit_id(8), tokens_a, i_a)
+            let ParseResult rb ← parse_tokens_default(ids.make_unit_id(9), tokens_b, i_b)
+            assert parse_result_ok(ra) and parse_result_ok(rb)
+            assert ra.ast.node_count() ≡ rb.ast.node_count()
+            assert ra.program.statements[0].node.raw ≡ rb.program.statements[0].node.raw
+
+            mut ids.ExprId ∪ none outer_id ← null
+            let ast.StmtNode stmt_a ← ra.ast.stmt(ra.program.statements[0])
+
+            match stmt_a.kind {
+                case ExprStmt let expr then outer_id ← expr
+                default then pass
+            }
+
+            assert outer_id ⊭ none
+            let ast.ExprNode outer_node ← ra.ast.expr(outer_id)
+            mut bool chain_ok ← false
+
+            match outer_node.kind {
+                case SuperscriptPowerExpr let operand, ?, outer_mag, ? {
+                    let ast.ExprNode inner_node ← ra.ast.expr(operand)
+
+                    match inner_node.kind {
+                        case SuperscriptPowerExpr let ?, ?, inner_mag, ? {
+                            chain_ok ← inner_mag ≡ (2 ∷ u64) and outer_mag ≡ (3 ∷ u64)
+                        }
+                        default then pass
+                    }
+                }
+                default then pass
+            }
+
+            assert chain_ok
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "enforces deterministic IDs, operator budget, and depth budget" {
+        let ids.UnitId unit ← ids.make_unit_id(5)
+        let symbol.Interner interner ← symbol.interner_new(5)
+        let symbol.SymbolId x_sym ← interner.intern("x")
+
+        let list<token.Token> chain_tokens ← [
+            token.token_ident(x_sym, 0, 1),
+            token.token_new(variant SuperscriptInt { negative ← false, value ← 2 ∷ u64 }, 1, 3),
+            token.token_new(variant SuperscriptInt { negative ← false, value ← 3 ∷ u64 }, 3, 5),
+            token.token_eof(5)
+        ]
+
+        let ParseOptions tight_ops ← ParseOptions { allow_bodyless_functions ← false, edition ← diagnostic.edition_parse("balbus") ⁇ diagnostic.Balbus, max_depth ← 8, max_operators ← 1, max_errors ← 16, max_recovery_steps ← 32 }
+
+        do {
+            let ParseResult res ← parse_tokens(unit, chain_tokens, interner, tight_ops)
+            assert res.budget_exhausted
+            assert ¬ parse_result_ok(res)
+            assert res.diagnostics.length() ≽ 1
+        }
+        catch err {
+            assert false
+        }
+
+        let symbol.Interner interner_d ← symbol.interner_new(6)
+        let list<token.Token> deep_tokens ← [
+            token.token_new(variant LBrace, 0, 1),
+            token.token_new(variant LBrace, 1, 2),
+            token.token_new(variant LBrace, 2, 3),
+            token.token_new(variant RBrace, 3, 4),
+            token.token_new(variant RBrace, 4, 5),
+            token.token_new(variant RBrace, 5, 6),
+            token.token_eof(6)
+        ]
+
+        let ParseOptions tight_depth ← ParseOptions { allow_bodyless_functions ← false, edition ← diagnostic.edition_parse("balbus") ⁇ diagnostic.Balbus, max_depth ← 2, max_operators ← 64, max_errors ← 16, max_recovery_steps ← 32 }
+
+        do {
+            let ParseResult res_d ← parse_tokens(ids.make_unit_id(6), deep_tokens, interner_d, tight_depth)
+            assert res_d.budget_exhausted
+            assert ¬ parse_result_ok(res_d)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "progress guard stops runaway recovery on invalid token stream" {
+        let ids.UnitId unit ← ids.make_unit_id(7)
+        let symbol.Interner interner ← symbol.interner_new(7)
+
+        let list<token.Token> bad_tokens ← [
+            token.token_invalid(0, 1),
+            token.token_invalid(1, 2),
+            token.token_invalid(2, 3),
+            token.token_eof(3)
+        ]
+
+        let ParseOptions tight_rec ← ParseOptions { allow_bodyless_functions ← false, edition ← diagnostic.edition_parse("balbus") ⁇ diagnostic.Balbus, max_depth ← 8, max_operators ← 32, max_errors ← 16, max_recovery_steps ← 2 }
+
+        do {
+            let ParseResult res ← parse_tokens(unit, bad_tokens, interner, tight_rec)
+            assert ¬ parse_result_ok(res)
+            assert res.diagnostics.length() ≽ 1
+            assert res.budget_exhausted
+        }
+        catch err {
+            assert false
+        }
+    }
+}

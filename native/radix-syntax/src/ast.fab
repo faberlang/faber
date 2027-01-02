@@ -1,0 +1,1907 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Defines the unit-owned, indexed concrete AST for the native Faber frontend
+(\texttt{radix\_syntax}), mirroring \texttt{crates/radix-syntax/src/ast.rs}
+and \texttt{span_mod.rs} at freeze \texttt{d536b5214}.
+
+\subsection*{Storage and Identity}
+Every declaration, expression, statement, pattern, and type-syntax payload is
+stored in \texttt{AstStore}, a typed wrapper around the \texttt{\#5285}
+five-kind \texttt{SyntaxStore}. Recursive links use typed per-unit handles
+(\texttt{DeclId}, \texttt{ExprId}, \texttt{StmtId}, \texttt{PatternId},
+\texttt{TypeSyntaxId}) instead of boxed recursive records, guaranteeing
+deterministic per-unit allocation order and foreign-unit rejection.
+
+\subsection*{Key Distinctions Preserved}
+\begin{itemize}
+  \item \textbf{\#5217 \texttt{SuperscriptPower}}: represented as its own
+        \texttt{ExprKind::SuperscriptPowerExpr} variant carrying
+        \texttt{operand}, \texttt{sign}, \texttt{magnitude}, and
+        \texttt{exponent\_span}, never desugared into an authored
+        \texttt{CallExpr} or \texttt{MemberExpr}.
+  \item \textbf{Empty boundary vs explicit no-op}: an empty
+        \texttt{BlockStmt} has \texttt{statements.length() == 0}, while an
+        authored \texttt{pass}/\texttt{tacet} statement is stored explicitly as
+        \texttt{StmtKind::PassStmt}.
+  \item \textbf{No duplicated primitives}: symbols reuse
+        \texttt{radix-lexer:symbol}, spans reuse
+        \texttt{radix-diagnostics:span}, and trivia reuses
+        \texttt{./trivia}. No resolved types or HIR concepts appear here.
+\end{itemize}
+
++++ faber
+# Concrete indexed AST nodes, source anchors, and AstStore for `radix_syntax`.
+# Mirrors `crates/radix-syntax/src/{ast,span}.rs` (freeze `d536b5214`).
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "./ids"
+import from "./storage"
+import from "./trivia"
+
+# =========================================================================
+# Core anchors, identifiers, annotations, and blocks
+# =========================================================================
+# Unresolved authored identifier paired with its source byte span_mod.
+@ public
+class Ident {
+    let symbol.SymbolId name
+    let span_mod.Span span
+}
+
+# Association between a unit-owned NodeId and its source byte range.
+@ public
+class SourceAnchor {
+    let ids.NodeId node
+    let span_mod.Span span
+}
+
+# One named field inside a source-shaped annotation payload.
+@ public
+class AnnotationField {
+    let Ident name
+    let string raw_value
+    let span_mod.Span span
+}
+
+# Source-shaped annotation attached to a declaration, statement, or member.
+@ public
+class Annotation {
+    let Ident name
+    let list<AnnotationField> fields
+    let list<symbol.SymbolId> raw_args
+    let span_mod.Span span
+}
+
+# File-level `module NAME` (`regio NAME`) declaration header.
+@ public
+class RegionDecl {
+    let Ident name
+    let list<Annotation> annotations
+    let span_mod.Span span
+    let list<trivia.Trivia> leading_trivia
+}
+
+# Braced sequence of statements preserving boundary trivia.
+# An empty block has `statements = []` and never synthesizes a `PassStmt`.
+@ public
+class BlockStmt {
+    let list<ids.StmtId> statements
+    let list<trivia.Trivia> end_trivia
+    let trivia.CommentLine ∪ none opener_comment
+    let span_mod.Span span
+}
+
+# Parsed root of one source unit (program or test unit).
+@ public
+class Program {
+    let ids.UnitId unit
+    let RegionDecl ∪ none region
+    let list<ids.StmtId> statements
+    let list<span_mod.Span> shaped_operator_spans
+    let list<trivia.Trivia> end_trivia
+    let span_mod.Span span
+}
+
+# =========================================================================
+# Shared declaration & statement enums
+# =========================================================================
+# Binding reassignment policy (`let`/`mut`; la `fixum`/`varia`).
+@ public
+enum AstMutability {
+    Immutable,
+    Mutable
+}
+
+# Authored await-binding surface (`← await` vs `↢`).
+@ public
+enum AwaitBindingForm {
+    AwaitArrow,
+    AwaitAssign
+}
+
+# Callable posture from bare / `async` / `generator` / `stream`.
+@ public
+enum CallablePosture {
+    SyncFinite,
+    AsyncFinite,
+    SyncStream,
+    AsyncStream
+}
+
+# Sort of a generic parameter (`T`, `size N`, `via V`).
+@ public
+enum GenericParamKind {
+    GenericType,
+    GenericSize,
+    GenericPolicy
+}
+
+# Witness kind for computational-space generic parameters.
+@ public
+enum SpaceParamKind {
+    SpaceWitness,
+    PointWitness
+}
+
+# Numeric family constraining a marked generic type parameter.
+@ public
+enum NumericParamKind {
+    NumFloat,
+    NumSigned,
+    NumUnsigned,
+    NumBits,
+    NumWord,
+    NumPage,
+    NumDecimal
+}
+
+# Parameter-passing ownership/axis marker.
+@ public
+enum ParamMode {
+    ParamOwned,
+    ParamRef,
+    ParamMut,
+    ParamMove,
+    ParamAxis
+}
+
+# Leading modifier of a class field (`let`, `mut`, `const`).
+@ public
+enum FieldModifier {
+    FieldLet,
+    FieldMut,
+    FieldConst
+}
+
+# Visibility of a class member.
+@ public
+enum MemberVisibility {
+    VisPublic,
+    VisInternal,
+    VisPrivate
+}
+
+# Function-level modifier metadata parsed from declaration headers.
+@ public
+enum FuncModifier {
+    ModThrows,
+    ModReadonly,
+    ModPure,
+    ModStatic
+}
+
+# Authored access discipline in type or call-argument position.
+@ public
+enum TypeMode {
+    ModeRef,
+    ModeMut,
+    ModeOwn,
+    ModeCopy
+}
+
+# Upper-end convention shared by value ranges and generic range arguments.
+@ public
+enum RangeKind {
+    RangeExclusive,
+    RangeInclusive
+}
+
+# Static storage contract of a domain-indexed field type.
+@ public
+enum FieldLayout {
+    LayoutCompact,
+    LayoutMasked
+}
+
+# Direction of a postfix update statement (`↑` / `↓`).
+@ public
+enum IncDecOp {
+    OpInc,
+    OpDec
+}
+
+# Iteration source mode (`from`, `ref`, `range`).
+@ public
+enum ForMode {
+    ForFrom,
+    ForRef,
+    ForRange
+}
+
+# Polarity of a loop head termination guard (`while` vs `until`).
+@ public
+enum ForGuardPolarity {
+    GuardWhile,
+    GuardUntil
+}
+
+# Modifier slot of a `do` block.
+@ public
+enum DoModifier {
+    DoNone,
+    DoAll,
+    DoBatch,
+    DoDevice,
+    DoEligible
+}
+
+# Authored output/diagnostic statement family.
+@ public
+enum OutputKind {
+    OutWrite,
+    OutDebug,
+    OutWarn,
+    OutPrint
+}
+
+# Kind of import request.
+@ public
+enum ImportKind {
+    ImportBare,
+    ImportAlias,
+    ImportSelective,
+    ImportRecord
+}
+
+# Polarity of a computational space constraint (`with` / `without`).
+@ public
+enum SpaceConstraintPolarity {
+    SpaceWith,
+    SpaceWithout
+}
+
+# Kind of test-suite setup/teardown hook block.
+@ public
+enum TestHookKind {
+    HookBeforeEach,
+    HookBeforeAll,
+    HookAfterEach,
+    HookAfterAll
+}
+
+# Authored modifier on a test case header.
+@ public
+enum TestModifier {
+    TestSkip,
+    TestOnly,
+    TestAsync,
+    TestTimeout
+}
+
+# Authored sign of a `#5217` superscript integer exponent (`⁻` vs unsigned).
+@ public
+enum SuperscriptSign {
+    SupPositive,
+    SupNegative
+}
+
+# Field-initializer operator in runtime construction literals.
+@ public
+enum FieldInitOp {
+    InitLegacyEq,
+    InitAssign,
+    InitConversionAssign
+}
+
+# Assignment operator route retained until semantic destination typing.
+@ public
+union AssignOp {
+    AssignPlain,
+    AssignConversion,
+    AssignShapedConversion {
+        span_mod.Span glyph_span
+    }
+}
+
+# Compile-time disciplines composed on a `do` block.
+@ public
+class DoDiscipline {
+    let bool is_pure
+    let bool is_readonly
+    let bool is_static
+}
+
+# Authored compression level of one type-syntax node.
+# Mirrors `TypeFormLevel` tags in `crates/radix-syntax/src/ast.rs`.
+@ public
+class TypeFormLevel {
+    let u8 tag
+}
+
+@ public
+const u8 FORM_LONG = 0
+
+@ public
+const u8 FORM_SHORT = 1
+
+@ public
+const u8 FORM_POLICY = 2
+
+@ public
+const u8 FORM_WRAPPING_INF = 3
+
+@ public
+const u8 FORM_SATURATING_INF = 4
+
+@ public
+const u8 FORM_BARE_LITERAL = 5
+
+@ public
+const u8 FORM_RANGED_INT_WIDTH = 6
+
+@ public
+const u8 FORM_WORDS_SHORT = 7
+
+@ public
+const u8 FORM_WORDS_LONG = 8
+
+@ public
+const u8 FORM_PARAM_INT = 9
+
+# =========================================================================
+# Binding & destructuring patterns (used by VarDecl, ForStmt, Pattern)
+# =========================================================================
+@ public
+class ExtractField {
+    let Ident name
+    let Ident ∪ none alias
+}
+
+@ public
+union BindingPattern {
+    BindIdent {
+        Ident name
+    },
+    BindWildcard {
+        span_mod.Span span
+    },
+    BindNameHole {
+        span_mod.Span span
+    },
+    BindArray {
+        list<BindingPattern> elements
+        Ident ∪ none rest
+        span_mod.Span span
+    },
+    BindObject {
+        list<ExtractField> fields
+        Ident ∪ none rest
+        span_mod.Span span
+    }
+}
+
+@ public
+class CoordinateBinding {
+    let Ident ∪ none label
+    let Ident binding
+}
+
+# =========================================================================
+# Type syntax (`TypeSyntaxNode` / `TypeSyntaxKind`)
+# =========================================================================
+@ public
+union RangeBound {
+    BoundInt {
+        string digits
+        bool negative
+        span_mod.Span span
+    },
+    BoundFloat {
+        f64 value
+        symbol.SymbolId text
+        bool negative
+        span_mod.Span span
+    },
+    BoundUnbounded {
+        bool negative
+        span_mod.Span span
+    },
+    BoundName {
+        Ident name
+        bool lifted
+        span_mod.Span span
+    }
+}
+
+@ public
+class RangeArg {
+    let RangeBound lo
+    let RangeBound hi
+    let RangeKind kind
+    let bool sized
+    let span_mod.Span span
+}
+
+@ public
+union ShapeExpr {
+    ShapeInfer {
+        span_mod.Span span
+    },
+    ShapeLiteral {
+        u64 value
+        span_mod.Span span
+    },
+    ShapeVar {
+        Ident name
+    },
+    ShapeProj {
+        Ident base
+        Ident member
+        span_mod.Span span
+    },
+    ShapeLift {
+        Ident ∪ none name
+        u64 ∪ none literal
+        span_mod.Span span
+    },
+    ShapeTuple {
+        list<ShapeExpr> dims
+        span_mod.Span span
+    },
+    ShapeRange {
+        RangeArg range
+    }
+}
+
+@ public
+union GenericArg {
+    ArgType {
+        ids.TypeSyntaxId ty
+    },
+    ArgSize {
+        ShapeExpr shape
+    },
+    ArgPolicy {
+        Ident name
+        span_mod.Span span
+    },
+    ArgPolicyInfer {
+        span_mod.Span span
+    },
+    ArgName {
+        Ident name
+    },
+    ArgRange {
+        RangeArg range
+    }
+}
+
+@ public
+union TypeSyntaxKind {
+    InferType,
+    UnionHoleType,
+    FieldListHoleType,
+    NamedType {
+        Ident name
+        list<GenericArg> args
+    },
+    QualifiedType {
+        list<Ident> segments
+        list<GenericArg> args
+    },
+    TensorType {
+        ids.TypeSyntaxId elem
+        ShapeExpr shape
+    },
+    SparseType {
+        ids.TypeSyntaxId elem
+        ShapeExpr shape
+    },
+    VectorType {
+        ids.TypeSyntaxId elem
+        ShapeExpr shape
+    },
+    MatrixType {
+        ids.TypeSyntaxId elem
+        ShapeExpr shape
+    },
+    AtomicType {
+        ids.TypeSyntaxId elem
+    },
+    PromiseFailableType {
+        ids.TypeSyntaxId ok
+        ids.TypeSyntaxId err
+    },
+    AsyncCursorType {
+        ids.TypeSyntaxId item
+        ids.TypeSyntaxId ∪ none err
+    },
+    FuncType {
+        list<ids.TypeSyntaxId> params
+        bool is_capturing
+        bool is_pure
+        bool is_readonly
+        bool is_static
+        ids.TypeSyntaxId ret
+        ids.TypeSyntaxId ∪ none err
+    },
+    UnionType {
+        list<ids.TypeSyntaxId> members
+    },
+    IntersectionType {
+        list<ids.TypeSyntaxId> members
+    },
+    ParamIntType {
+        bool is_signed
+        ShapeExpr width
+    },
+    ParamFloatType {
+        ShapeExpr ∪ none sign
+        ShapeExpr exp
+        ShapeExpr mant
+    },
+    ParamBitsType {
+        ShapeExpr width
+    },
+    ParamDecimalType {
+        ShapeExpr ∪ none width
+        ShapeExpr scale
+    },
+    ParamWordsType {
+        ShapeExpr count
+    },
+    ParamPagesType {
+        ShapeExpr count
+    },
+    PointType {
+        Ident domain_head
+    },
+    FieldType {
+        Ident domain_head
+        ids.TypeSyntaxId element
+        FieldLayout layout
+        bool explicit_layout
+    }
+}
+
+@ public
+class TypeSyntaxNode {
+    let TypeMode ∪ none mode
+    let bool nullable
+    let TypeFormLevel form
+    let Ident ∪ none label
+    let TypeSyntaxKind kind
+    let span_mod.Span span
+}
+
+# =========================================================================
+# Expressions (`ExprNode` / `ExprKind`)
+# =========================================================================
+@ public
+union BinOp {
+    OpAdd,
+    OpSub,
+    OpMaximum,
+    OpMinimum,
+    OpMul,
+    OpDiv,
+    OpTrueDiv,
+    OpMod,
+    OpDot,
+    OpCross,
+    OpTensorProduct,
+    OpHadamard,
+    OpHadamardDiv,
+    OpEq,
+    OpNotEq,
+    OpApproxEq,
+    OpApproxNotEq,
+    OpFuzzyEq,
+    OpFuzzyNotEq,
+    OpStrictEq,
+    OpStrictNotEq,
+    OpLt,
+    OpGt,
+    OpLtEq,
+    OpGtEq,
+    OpSquareBelow,
+    OpSquareBelowEq,
+    OpSquareAbove,
+    OpSquareAboveEq,
+    OpAnd,
+    OpOr,
+    OpCoalesce,
+    OpCoalesceEach,
+    OpCoalesceGlyph,
+    OpCoalesceEachGlyph,
+    OpBitAnd,
+    OpBitOr,
+    OpBitXor,
+    OpShl,
+    OpShr,
+    OpIs,
+    OpIsNot,
+    OpMember,
+    OpNotMember,
+    OpContains,
+    OpNotContains,
+    OpSubset,
+    OpSubsetEq,
+    OpSupset,
+    OpSupsetEq
+}
+
+@ public
+union UnOp {
+    OpNeg,
+    OpNot,
+    OpNotGlyph,
+    OpBitNot,
+    OpFloor,
+    OpCeil,
+    OpNearest,
+    OpSqrt,
+    OpCbrt,
+    OpFourthRoot,
+    OpMathWord {
+        string canonical_key
+    }
+}
+
+@ public
+union Literal {
+    LitInt {
+        u64 value
+    },
+    LitIntText {
+        u64 value
+        symbol.SymbolId text
+    },
+    LitBigInt {
+        symbol.SymbolId text
+    },
+    LitInfinity,
+    LitNaN,
+    LitFloatText {
+        f64 value
+        symbol.SymbolId text
+    },
+    LitString {
+        symbol.SymbolId text
+    },
+    LitAscii {
+        symbol.SymbolId text
+    },
+    LitTemplate {
+        symbol.SymbolId text
+    },
+    LitBytes {
+        symbol.SymbolId text
+    },
+    LitRegex {
+        symbol.SymbolId text
+    },
+    LitBool {
+        bool value
+    },
+    LitNull
+}
+
+@ public
+class Argument {
+    let symbol.SymbolId ∪ none label
+    let bool is_spread
+    let TypeMode ∪ none marker
+    let bool is_axis
+    let ids.ExprId value
+    let span_mod.Span span
+}
+
+@ public
+union OptionalChainKind {
+    OptMember {
+        Ident member
+    },
+    OptIndex {
+        ids.ExprId index
+    },
+    OptCall {
+        list<Argument> args
+    }
+}
+
+@ public
+union NonNullKind {
+    NonNullMember {
+        Ident member
+    },
+    NonNullIndex {
+        ids.ExprId index
+    },
+    NonNullCall {
+        list<Argument> args
+    }
+}
+
+@ public
+class VariantFieldInit {
+    let Ident name
+    let FieldInitOp op
+    let ids.ExprId value
+    let string ∪ none via_hint
+    let ids.ExprId ∪ none recovery
+    let span_mod.Span span
+}
+
+@ public
+class ClosureParam {
+    let ids.TypeSyntaxId ty
+    let Ident name
+    let span_mod.Span span
+}
+
+@ public
+union ClosureBody {
+    ClosureExprBody {
+        ids.ExprId expr
+    },
+    ClosureBlockBody {
+        BlockStmt block
+    }
+}
+
+@ public
+union ArrayElement {
+    ElemExpr {
+        TypeMode ∪ none marker
+        ids.ExprId expr
+    },
+    ElemSpread {
+        TypeMode ∪ none marker
+        ids.ExprId expr
+    },
+    ElemInfer {
+        span_mod.Span span
+    }
+}
+
+@ public
+union ObjectKey {
+    KeyIdent {
+        Ident name
+    },
+    KeyString {
+        symbol.SymbolId text
+    },
+    KeyComputed {
+        ids.ExprId expr
+    },
+    KeySpreadSource {
+        ids.ExprId expr
+    }
+}
+
+@ public
+class ObjectField {
+    let ObjectKey key
+    let FieldInitOp ∪ none op
+    let ids.ExprId ∪ none value
+    let string ∪ none via_hint
+    let ids.ExprId ∪ none recovery
+    let span_mod.Span span
+}
+
+# Concrete expression variants stored in `AstStore`'s `Expr` table.
+# `#5217`: `SuperscriptPowerExpr` is strictly distinct from `CallExpr` / `MemberExpr`.
+@ public
+union ExprKind {
+    IdentExpr {
+        Ident name
+    },
+    LiteralExpr {
+        Literal literal
+    },
+    EmptyExpr {
+        Ident ident
+    },
+    KeywordLiteralExpr {
+        Literal literal
+        Ident ident
+    },
+    SelfExpr {
+        Ident ident
+    },
+    BinaryExpr {
+        BinOp op
+        ids.ExprId lhs
+        ids.ExprId rhs
+    },
+    UnaryExpr {
+        UnOp op
+        ids.ExprId operand
+    },
+    TernaryExpr {
+        ids.ExprId cond
+        ids.ExprId then_expr
+        ids.ExprId else_expr
+    },
+    CallExpr {
+        ids.ExprId callee
+        list<GenericArg> type_args
+        list<Argument> args
+    },
+    MemberExpr {
+        ids.ExprId object
+        Ident member
+        span_mod.Span ∪ none size_proj_span
+        symbol.SymbolId ∪ none size_proj_sym
+    },
+    IndexExpr {
+        ids.ExprId object
+        ids.ExprId index
+    },
+    SuperscriptPowerExpr {
+        ids.ExprId operand
+        SuperscriptSign sign
+        u64 magnitude
+        span_mod.Span exponent_span
+    },
+    GradientExpr {
+        ids.ExprId call
+        list<ids.ExprId> selectors
+    },
+    OptionalChainExpr {
+        ids.ExprId object
+        OptionalChainKind chain
+    },
+    NonNullExpr {
+        ids.ExprId object
+        NonNullKind chain
+    },
+    AssignExpr {
+        AssignOp op
+        ids.ExprId target
+        ids.ExprId value
+        TypeMode ∪ none value_marker
+        ids.ExprId ∪ none recovery
+        string ∪ none via_hint
+    },
+    AscribeExpr {
+        ids.ExprId expr
+        ids.TypeSyntaxId ty
+    },
+    VariantExpr {
+        list<Ident> path
+        list<VariantFieldInit> fields
+        ids.TypeSyntaxId ∪ none cast
+    },
+    ClosureExpr {
+        list<ClosureParam> params
+        bool is_capturing
+        bool is_pure
+        bool is_readonly
+        bool is_static
+        ids.TypeSyntaxId ∪ none ret
+        ids.TypeSyntaxId ∪ none err
+        ClosureBody body
+    },
+    YieldExpr {
+        ids.ExprId expr
+    },
+    ArrayExpr {
+        list<ArrayElement> elements
+    },
+    ObjectExpr {
+        list<ObjectField> fields
+    },
+    RangeExpr {
+        ids.ExprId start
+        bool implied_start
+        bool descending
+        ids.ExprId end
+        ids.ExprId ∪ none step
+        RangeKind kind
+    },
+    ConversionExpr {
+        ids.ExprId expr
+        ids.TypeSyntaxId target
+        string ∪ none via_hint
+        ids.ExprId ∪ none recovery
+    },
+    ShapedConversionExpr {
+        ids.ExprId expr
+        ids.TypeSyntaxId target
+        span_mod.Span glyph_span
+    },
+    FormatExpr {
+        ids.ExprId value
+        symbol.SymbolId spec
+        span_mod.Span spec_span
+    },
+    CopyIntoExpr {
+        ids.ExprId target
+        ids.ExprId value
+    },
+    TrapExpr {
+        BlockStmt body
+    },
+    CallDefaultExpr {
+        ids.ExprId call
+        ids.ExprId default_expr
+    },
+    ParenExpr {
+        ids.ExprId inner
+    },
+    TypeCheckExpr {
+        bool negated
+        bool used_glyph
+        ids.ExprId expr
+        ids.TypeSyntaxId ty
+    },
+    TupleExpr {
+        list<ids.TypeSyntaxId> type_args
+        list<ids.ExprId> elements
+    },
+    ConstructExpr {
+        ids.TypeSyntaxId ty
+    },
+    ComptimeExpr {
+        BlockStmt body
+    },
+    EmbedExpr {
+        symbol.SymbolId path
+    },
+    RouteExpr {
+        symbol.SymbolId route
+        list<Argument> args
+    },
+    ErrorExpr {
+        string reason
+    }
+}
+
+@ public
+class ExprNode {
+    let ExprKind kind
+    let span_mod.Span span
+}
+
+# =========================================================================
+# Patterns (`PatternNode` / `PatternKind`)
+# =========================================================================
+@ public
+union PatternBind {
+    BindAlias {
+        Ident alias
+    },
+    BindPayload {
+        AstMutability mutability
+        list<ExtractField> bindings
+    }
+}
+
+@ public
+union PatternKind {
+    WildcardPattern {
+        span_mod.Span span
+    },
+    IdentPattern {
+        Ident name
+        PatternBind ∪ none bind
+    },
+    TypePattern {
+        ids.TypeSyntaxId ty
+        PatternBind ∪ none bind
+    },
+    LiteralPattern {
+        Literal literal
+        span_mod.Span span
+    },
+    NegatedLiteralPattern {
+        Literal literal
+        span_mod.Span span
+    },
+    OrPattern {
+        list<ids.PatternId> alternatives
+    },
+    PathPattern {
+        list<Ident> segments
+        PatternBind ∪ none bind
+    }
+}
+
+@ public
+class PatternNode {
+    let PatternKind kind
+    let span_mod.Span span
+}
+
+# =========================================================================
+# Statements (`StmtNode` / `StmtKind`)
+# =========================================================================
+@ public
+class CatchClause {
+    let list<trivia.Trivia> leading_trivia
+    let Ident binding
+    let BlockStmt body
+    let span_mod.Span span
+}
+
+@ public
+union IfBody {
+    BodyBlock {
+        BlockStmt block
+    },
+    BodyThen {
+        ids.StmtId stmt
+    }
+}
+
+@ public
+union ElseClause {
+    ElseBlock {
+        BlockStmt body
+        CatchClause ∪ none catch_clause
+        list<trivia.Trivia> leading_trivia
+    },
+    ElseStmt {
+        ids.StmtId stmt
+        CatchClause ∪ none catch_clause
+        list<trivia.Trivia> leading_trivia
+    }
+}
+
+@ public
+class ForClause {
+    let ForMode mode
+    let list<ids.ExprId> sources
+}
+
+@ public
+class ForGuard {
+    let ForGuardPolarity polarity
+    let ids.ExprId cond
+}
+
+@ public
+class SwitchCase {
+    let list<ids.ExprId> values
+    let IfBody body
+    let span_mod.Span span
+}
+
+@ public
+class DefaultCase {
+    let IfBody body
+    let span_mod.Span span
+}
+
+@ public
+class MatchArm {
+    let list<ids.PatternId> patterns
+    let IfBody body
+    let span_mod.Span span
+}
+
+@ public
+class GuardClause {
+    let ids.ExprId cond
+    let IfBody body
+    let span_mod.Span span
+}
+
+# Concrete statement variants stored in `AstStore`'s `Stmt` table.
+# `PassStmt` preserves authored no-op statements distinctly from empty blocks.
+@ public
+union StmtKind {
+    DeclStmt {
+        ids.DeclId decl
+    },
+    BlockStmtNode {
+        BlockStmt block
+    },
+    ExprStmt {
+        ids.ExprId expr
+    },
+    IncDecStmt {
+        ids.ExprId target
+        IncDecOp op
+    },
+    IfStmt {
+        ids.ExprId cond
+        IfBody then_body
+        CatchClause ∪ none catch_clause
+        ElseClause ∪ none else_clause
+    },
+    ForStmt {
+        list<ForClause> clauses
+        list<BindingPattern> bindings
+        list<CoordinateBinding> coordinates
+        Ident ∪ none thread_directive
+        AstMutability mutability
+        ForGuard ∪ none guard
+        ids.ExprId ∪ none filter
+        IfBody body
+        CatchClause ∪ none catch_clause
+    },
+    StopStmt,
+    SwitchStmt {
+        ids.ExprId expr
+        list<SwitchCase> cases
+        DefaultCase ∪ none default_case
+        CatchClause ∪ none catch_clause
+    },
+    MatchStmt {
+        bool exhaustive
+        list<ids.ExprId> subjects
+        list<MatchArm> arms
+        DefaultCase ∪ none default_case
+    },
+    GuardStmt {
+        list<GuardClause> clauses
+    },
+    DoStmt {
+        DoModifier modifier
+        DoDiscipline discipline
+        BlockStmt body
+        CatchClause ∪ none catch_clause
+    },
+    ReturnStmt {
+        ids.ExprId ∪ none value
+    },
+    ReturnThreadStmt {
+        ids.ExprId ∪ none value
+    },
+    BreakStmt {
+        span_mod.Span target_span
+        list<Ident> ∪ none target
+    },
+    ContinueStmt {
+        span_mod.Span target_span
+        list<Ident> ∪ none target
+    },
+    ThrowStmt {
+        ids.ExprId value
+    },
+    PanicStmt {
+        ids.ExprId value
+    },
+    PassStmt {
+        span_mod.Span pass_span
+    },
+    AssertStmt {
+        ids.ExprId cond
+        ids.ExprId ∪ none message
+    },
+    RequireStmt {
+        ids.ExprId cond
+        ids.ExprId error
+    },
+    RejectStmt {
+        ids.ExprId cond
+        ids.ExprId error
+    },
+    OutputStmt {
+        Ident word
+        OutputKind kind
+        list<ids.ExprId> args
+    },
+    EntryStmt {
+        bool is_async
+        IfBody body
+        Ident ∪ none args
+        ids.ExprId ∪ none exitus
+    },
+    ExtractStmt {
+        ids.ExprId source
+        AstMutability mutability
+        list<ExtractField> fields
+        Ident ∪ none rest
+    },
+    ReturnAwaitStmt {
+        ids.ExprId future
+    },
+    AwaitDiscardStmt {
+        ids.ExprId future
+    },
+    YieldAwaitStmt {
+        ids.ExprId future
+    }
+}
+
+@ public
+class StmtNode {
+    let StmtKind kind
+    let span_mod.Span span
+    let list<Annotation> annotations
+    let list<trivia.Trivia> leading_trivia
+    let trivia.CommentLine ∪ none trailing_comment
+}
+
+# =========================================================================
+# Declarations (`DeclNode` / `DeclKind`)
+# =========================================================================
+@ public
+class ContractRef {
+    let Ident name
+    let list<ids.TypeSyntaxId> args
+    let span_mod.Span span
+}
+
+@ public
+class TypeParam {
+    let GenericParamKind kind
+    let SpaceParamKind ∪ none space_kind
+    let Ident name
+    let NumericParamKind ∪ none numeric_kind
+    let ids.TypeSyntaxId ∪ none default_type
+    let list<ContractRef> bounds
+    let span_mod.Span span
+}
+
+@ public
+class Param {
+    let bool is_optional
+    let ParamMode mode
+    let bool is_rest
+    let ids.TypeSyntaxId ty
+    let Ident name
+    let Ident ∪ none alias
+    let ids.ExprId ∪ none default_expr
+    let span_mod.Span span
+}
+
+@ public
+class ClassMember {
+    let list<trivia.Trivia> leading_trivia
+    let list<Annotation> annotations
+    let ids.DeclId decl
+    let span_mod.Span span
+    let trivia.CommentLine ∪ none trailing_comment
+}
+
+@ public
+class InterfaceSize {
+    let list<trivia.Trivia> leading_trivia
+    let list<Annotation> annotations
+    let Ident name
+    let span_mod.Span span
+}
+
+@ public
+class InterfaceMethod {
+    let list<trivia.Trivia> leading_trivia
+    let list<Annotation> annotations
+    let Ident name
+    let list<Param> params
+    let list<FuncModifier> modifiers
+    let CallablePosture posture
+    let ids.TypeSyntaxId ∪ none ret
+    let ids.TypeSyntaxId ∪ none err
+    let span_mod.Span span
+}
+
+@ public
+class SchemaColumn {
+    let Ident name
+    let Ident ∪ none source_name
+    let ids.TypeSyntaxId ty
+    let span_mod.Span span
+}
+
+@ public
+class SpaceAxis {
+    let Ident name
+    let ids.ExprId domain
+    let span_mod.Span span
+}
+
+@ public
+class SpaceConstraint {
+    let SpaceConstraintPolarity polarity
+    let ids.ExprId predicate
+    let span_mod.Span span
+}
+
+@ public
+class SpaceMethod {
+    let Ident name
+    let ids.TypeSyntaxId ∪ none ret
+    let BlockStmt body
+    let span_mod.Span span
+}
+
+@ public
+class EnumMember {
+    let list<trivia.Trivia> leading_trivia
+    let Ident name
+    let ids.ExprId ∪ none value
+    let span_mod.Span span
+}
+
+@ public
+class UnionField {
+    let ids.TypeSyntaxId ty
+    let Ident name
+    let span_mod.Span span
+}
+
+@ public
+class VariantDecl {
+    let list<trivia.Trivia> leading_trivia
+    let Ident name
+    let list<UnionField> fields
+    let span_mod.Span span
+}
+
+@ public
+class ImportBinding {
+    let Ident name
+    let Ident ∪ none alias
+    let span_mod.Span span
+}
+
+@ public
+class TestHookBlock {
+    let TestHookKind kind
+    let BlockStmt body
+    let span_mod.Span span
+}
+
+@ public
+union DeclKind {
+    VarDecl {
+        AstMutability mutability
+        AwaitBindingForm ∪ none await_form
+        ids.TypeSyntaxId ∪ none ty
+        BindingPattern binding
+        ids.ExprId ∪ none init
+        bool compile_time
+    },
+    SizeDecl {
+        Ident name
+        ids.ExprId init
+        bool is_static
+    },
+    FieldDecl {
+        FieldModifier ∪ none modifier
+        bool is_optional
+        ids.TypeSyntaxId ty
+        Ident name
+        ids.ExprId ∪ none init
+    },
+    FuncDecl {
+        Ident name
+        list<TypeParam> type_params
+        list<Param> params
+        list<FuncModifier> modifiers
+        CallablePosture posture
+        ids.TypeSyntaxId ∪ none ret
+        ids.TypeSyntaxId ∪ none err
+        BlockStmt ∪ none body
+        bool kernel_head
+        bool is_arena
+    },
+    ClassDecl {
+        Ident name
+        list<TypeParam> type_params
+        list<ContractRef> implements
+        list<ClassMember> members
+        list<trivia.Trivia> end_trivia
+        trivia.CommentLine ∪ none opener_comment
+    },
+    InterfaceDecl {
+        Ident name
+        list<TypeParam> type_params
+        list<InterfaceMethod> methods
+        list<InterfaceSize> sizes
+    },
+    TypeAliasDecl {
+        Ident name
+        list<TypeParam> type_params
+        ids.TypeSyntaxId ty
+    },
+    SchemaDecl {
+        Ident name
+        list<SchemaColumn> columns
+        list<trivia.Trivia> end_trivia
+    },
+    SpaceDecl {
+        Ident name
+        list<TypeParam> type_params
+        list<SpaceAxis> axes
+        list<SpaceConstraint> constraints
+        list<SpaceMethod> methods
+        list<trivia.Trivia> end_trivia
+    },
+    EnumDecl {
+        Ident name
+        list<EnumMember> members
+        list<trivia.Trivia> end_trivia
+    },
+    UnionDecl {
+        Ident name
+        list<TypeParam> type_params
+        list<UnionField> shared_fields
+        list<VariantDecl> variants
+        list<trivia.Trivia> end_trivia
+    },
+    ImportDecl {
+        symbol.SymbolId path
+        bool is_public
+        ImportKind kind
+        list<ImportBinding> bindings
+    },
+    DescribeDecl {
+        symbol.SymbolId name
+        list<TestHookBlock> hooks
+        list<ids.DeclId> members
+        list<trivia.Trivia> end_trivia
+    },
+    TestDecl {
+        symbol.SymbolId name
+        list<TestModifier> modifiers
+        BlockStmt body
+    }
+}
+
+@ public
+class DeclNode {
+    let DeclKind kind
+    let span_mod.Span span
+    let list<Annotation> annotations
+    let list<trivia.Trivia> leading_trivia
+    let trivia.CommentLine ∪ none trailing_comment
+}
+
+# =========================================================================
+# Unit-owned ordered AST storage (`SyntaxStore` wrapper)
+# =========================================================================
+@ public
+class AstStore {
+    mut storage.SyntaxStore<DeclNode, ExprNode, StmtNode, PatternNode, TypeSyntaxNode> store
+
+    fn unit_id() → ids.UnitId {
+        return self.store.unit_id()
+    }
+
+    fn node_count() → signed {
+        return self.store.node_count()
+    }
+
+    fn decl_count() → signed {
+        return self.store.decl_count()
+    }
+
+    fn expr_count() → signed {
+        return self.store.expr_count()
+    }
+
+    fn stmt_count() → signed {
+        return self.store.stmt_count()
+    }
+
+    fn pattern_count() → signed {
+        return self.store.pattern_count()
+    }
+
+    fn type_syntax_count() → signed {
+        return self.store.type_syntax_count()
+    }
+
+    fn insert_decl(DeclNode node, ids.NodeId ∪ none parent) → ids.DeclId ⇥ storage.StorageError {
+        return self.store.insert_decl(node, parent)
+    }
+
+    fn insert_expr(ExprNode node, ids.NodeId ∪ none parent) → ids.ExprId ⇥ storage.StorageError {
+        return self.store.insert_expr(node, parent)
+    }
+
+    fn insert_stmt(StmtNode node, ids.NodeId ∪ none parent) → ids.StmtId ⇥ storage.StorageError {
+        return self.store.insert_stmt(node, parent)
+    }
+
+    fn insert_pattern(PatternNode node, ids.NodeId ∪ none parent) → ids.PatternId ⇥ storage.StorageError {
+        return self.store.insert_pattern(node, parent)
+    }
+
+    fn insert_type_syntax(TypeSyntaxNode node, ids.NodeId ∪ none parent) → ids.TypeSyntaxId ⇥ storage.StorageError {
+        return self.store.insert_type_syntax(node, parent)
+    }
+
+    fn append_child(ids.NodeId parent, ids.NodeId child) → void ⇥ storage.StorageError {
+        self.store.append_child(parent, child)
+    }
+
+    fn decl(ids.DeclId id) → DeclNode ⇥ storage.StorageError {
+        return self.store.decl(id)
+    }
+
+    fn expr(ids.ExprId id) → ExprNode ⇥ storage.StorageError {
+        return self.store.expr(id)
+    }
+
+    fn stmt(ids.StmtId id) → StmtNode ⇥ storage.StorageError {
+        return self.store.stmt(id)
+    }
+
+    fn pattern(ids.PatternId id) → PatternNode ⇥ storage.StorageError {
+        return self.store.pattern(id)
+    }
+
+    fn type_syntax(ids.TypeSyntaxId id) → TypeSyntaxNode ⇥ storage.StorageError {
+        return self.store.type_syntax(id)
+    }
+
+    fn node_info(ids.NodeId id) → storage.NodeInfo ⇥ storage.StorageError {
+        return self.store.node_info(id)
+    }
+
+    fn kind_of(ids.NodeId id) → ids.SyntaxKind ⇥ storage.StorageError {
+        return self.store.kind_of(id)
+    }
+
+    fn parent_of(ids.NodeId id) → ids.NodeId ∪ none ⇥ storage.StorageError {
+        return self.store.parent_of(id)
+    }
+
+    fn children_of(ids.NodeId id) → list<ids.NodeId> ⇥ storage.StorageError {
+        return self.store.children_of(id)
+    }
+
+    fn all_nodes() → list<storage.NodeInfo> {
+        return self.store.all_nodes()
+    }
+}
+
+# =========================================================================
+# Constructors, anchors, and `#5217` SuperscriptPower helpers
+# =========================================================================
+@ public
+fn make_ast_store(ids.UnitId unit) → AstStore {
+    return AstStore { store ← storage.make_syntax_store(unit) }
+}
+
+@ public
+fn ident_new(symbol.SymbolId name, span_mod.Span ident_span) → Ident {
+    return Ident { name ← name, span ← ident_span }
+}
+
+@ public
+fn ident_span(Ident id) → span_mod.Span {
+    return id.span
+}
+
+@ public
+fn annotation_span(Annotation ann) → span_mod.Span {
+    return ann.span
+}
+
+@ public
+fn block_stmt_new(list<ids.StmtId> statements, list<trivia.Trivia> end_trivia, trivia.CommentLine ∪ none opener_comment, span_mod.Span block_span) → BlockStmt {
+    return BlockStmt { statements ← statements, end_trivia ← end_trivia, opener_comment ← opener_comment, span ← block_span }
+}
+
+@ public
+fn block_stmt_empty(span_mod.Span block_span, list<trivia.Trivia> end_trivia, trivia.CommentLine ∪ none opener_comment) → BlockStmt {
+    return BlockStmt { statements ← [], end_trivia ← end_trivia, opener_comment ← opener_comment, span ← block_span }
+}
+
+@ public
+fn block_span(BlockStmt block) → span_mod.Span {
+    return block.span
+}
+
+@ public
+fn block_is_empty(BlockStmt block) → bool {
+    return block.statements.length() ≡ 0
+}
+
+@ public
+fn program_new(ids.UnitId unit, RegionDecl ∪ none region, list<ids.StmtId> statements, list<span_mod.Span> shaped_operator_spans, list<trivia.Trivia> end_trivia, span_mod.Span prog_span) → Program {
+    return Program { unit ← unit, region ← region, statements ← statements, shaped_operator_spans ← shaped_operator_spans, end_trivia ← end_trivia, span ← prog_span }
+}
+
+@ public
+fn program_span(Program prog) → span_mod.Span {
+    return prog.span
+}
+
+@ public
+fn program_is_empty(Program prog) → bool {
+    return prog.region ⊨ none and prog.statements.length() ≡ 0
+}
+
+@ public
+fn expr_node_new(ExprKind kind, span_mod.Span expr_span) → ExprNode {
+    return ExprNode { kind ← kind, span ← expr_span }
+}
+
+@ public
+fn stmt_node_new(StmtKind kind, span_mod.Span stmt_span, list<Annotation> annotations, list<trivia.Trivia> leading_trivia, trivia.CommentLine ∪ none trailing_comment) → StmtNode {
+    return StmtNode { kind ← kind, span ← stmt_span, annotations ← annotations, leading_trivia ← leading_trivia, trailing_comment ← trailing_comment }
+}
+
+@ public
+fn decl_node_new(DeclKind kind, span_mod.Span decl_span, list<Annotation> annotations, list<trivia.Trivia> leading_trivia, trivia.CommentLine ∪ none trailing_comment) → DeclNode {
+    return DeclNode { kind ← kind, span ← decl_span, annotations ← annotations, leading_trivia ← leading_trivia, trailing_comment ← trailing_comment }
+}
+
+@ public
+fn pattern_node_new(PatternKind kind, span_mod.Span pat_span) → PatternNode {
+    return PatternNode { kind ← kind, span ← pat_span }
+}
+
+@ public
+fn type_syntax_node_new(TypeSyntaxKind kind, span_mod.Span ty_span, TypeMode ∪ none mode, bool nullable, TypeFormLevel form, Ident ∪ none label) → TypeSyntaxNode {
+    return TypeSyntaxNode { mode ← mode, nullable ← nullable, form ← form, label ← label, kind ← kind, span ← ty_span }
+}
+
+@ public
+fn form_level(u8 tag) → TypeFormLevel {
+    return TypeFormLevel { tag ← tag }
+}
+
+@ public
+fn anchor_for_decl(AstStore ast, ids.DeclId id) → SourceAnchor ⇥ storage.StorageError {
+    let DeclNode node ← ast.decl(id)
+    return SourceAnchor { node ← id.node, span ← node.span }
+}
+
+@ public
+fn anchor_for_expr(AstStore ast, ids.ExprId id) → SourceAnchor ⇥ storage.StorageError {
+    let ExprNode node ← ast.expr(id)
+    return SourceAnchor { node ← id.node, span ← node.span }
+}
+
+@ public
+fn anchor_for_stmt(AstStore ast, ids.StmtId id) → SourceAnchor ⇥ storage.StorageError {
+    let StmtNode node ← ast.stmt(id)
+    return SourceAnchor { node ← id.node, span ← node.span }
+}
+
+@ public
+fn anchor_for_pattern(AstStore ast, ids.PatternId id) → SourceAnchor ⇥ storage.StorageError {
+    let PatternNode node ← ast.pattern(id)
+    return SourceAnchor { node ← id.node, span ← node.span }
+}
+
+@ public
+fn anchor_for_type_syntax(AstStore ast, ids.TypeSyntaxId id) → SourceAnchor ⇥ storage.StorageError {
+    let TypeSyntaxNode node ← ast.type_syntax(id)
+    return SourceAnchor { node ← id.node, span ← node.span }
+}
+
+@ public
+fn superscript_sign_from_negative(bool negative) → SuperscriptSign {
+    if negative then return SupNegative
+
+    return SupPositive
+}
+
+@ public
+fn superscript_is_negative(SuperscriptSign sign) → bool {
+    match sign {
+        case SupPositive then return false
+        case SupNegative then return true
+    }
+}
+
+# Allocate a `#5217` `SuperscriptPower` node and attach its operand as child 0.
+@ public
+fn insert_superscript_power(AstStore ast, ids.ExprId operand, SuperscriptSign sign, u64 magnitude, span_mod.Span exponent_span, span_mod.Span total_span, ids.NodeId ∪ none parent) → ids.ExprId ⇥ storage.StorageError {
+    let ExprKind kind ← variant SuperscriptPowerExpr { operand ← operand, sign ← sign, magnitude ← magnitude, exponent_span ← exponent_span }
+    let ids.ExprId power_id ← ast.insert_expr(expr_node_new(kind, total_span), parent)
+    ast.append_child(power_id.node, operand.node)
+    return power_id
+}
+
+@ public
+fn expr_is_superscript_power(AstStore ast, ids.ExprId id) → bool ⇥ storage.StorageError {
+    let ExprNode node ← ast.expr(id)
+
+    match node.kind {
+        case SuperscriptPowerExpr let ?, ?, ?, ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn expr_is_call(AstStore ast, ids.ExprId id) → bool ⇥ storage.StorageError {
+    let ExprNode node ← ast.expr(id)
+
+    match node.kind {
+        case CallExpr let ?, ?, ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn stmt_is_pass(AstStore ast, ids.StmtId id) → bool ⇥ storage.StorageError {
+    let StmtNode node ← ast.stmt(id)
+
+    match node.kind {
+        case PassStmt let ? then return true
+        default then return false
+    }
+}
+
+@ public
+fn body_block(BlockStmt block) → IfBody {
+    return variant BodyBlock { block ← block }
+}
+
+@ public
+fn body_then(ids.StmtId stmt) → IfBody {
+    return variant BodyThen { stmt ← stmt }
+}
+
+@ public
+fn make_pass_stmt(span_mod.Span pass_span, list<trivia.Trivia> leading_trivia, trivia.CommentLine ∪ none trailing_comment) → StmtNode {
+    return stmt_node_new(variant PassStmt { pass_span ← pass_span }, pass_span, [], leading_trivia, trailing_comment)
+}
+
+@ public
+fn make_entry_stmt(bool is_async, IfBody body, Ident ∪ none args, ids.ExprId ∪ none exitus, span_mod.Span entry_span, list<trivia.Trivia> leading_trivia, trivia.CommentLine ∪ none trailing_comment) → StmtNode {
+    let StmtKind kind ← variant EntryStmt { is_async ← is_async, body ← body, args ← args, exitus ← exitus }
+    return stmt_node_new(kind, entry_span, [], leading_trivia, trailing_comment)
+}
+
+@ public
+fn make_error_expr(string reason, span_mod.Span err_span) → ExprNode {
+    return expr_node_new(variant ErrorExpr { reason ← reason }, err_span)
+}
+
+@ public
+fn make_ident_expr(Ident name) → ExprNode {
+    return expr_node_new(variant IdentExpr { name ← name }, name.span)
+}
+
+@ public
+fn make_member_expr(ids.ExprId object, Ident member, span_mod.Span total_span) → ExprNode {
+    return expr_node_new(variant MemberExpr { object ← object, member ← member, size_proj_span ← null, size_proj_sym ← null }, total_span)
+}
+
+@ public
+fn make_call_expr(ids.ExprId callee, list<GenericArg> type_args, list<Argument> args, span_mod.Span total_span) → ExprNode {
+    return expr_node_new(variant CallExpr { callee ← callee, type_args ← type_args, args ← args }, total_span)
+}
+
+@ public
+fn make_lit_int_expr(u64 value, span_mod.Span lit_span) → ExprNode {
+    return expr_node_new(variant LiteralExpr { literal ← variant LitInt { value ← value } }, lit_span)
+}
+
+@ public
+fn make_argument(ids.ExprId value, span_mod.Span arg_span) → Argument {
+    return Argument { label ← null, is_spread ← false, marker ← null, is_axis ← false, value ← value, span ← arg_span }
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-lexer:symbol"
+import from "./ids"
+import from "./storage"
+import from "./trivia"
+
+describe "concrete indexed AST and #5217 SuperscriptPower" {
+    test "indexes program, entry block, empty block, and explicit pass distinctly" {
+        let ids.UnitId unit ← ids.make_unit_id(0)
+        let AstStore ast ← make_ast_store(unit)
+
+        do {
+            let BlockStmt empty_body ← block_stmt_empty(span_mod.span_new(5, 7), [], null)
+            assert block_is_empty(empty_body)
+
+            let ids.StmtId empty_entry ← ast.insert_stmt(make_entry_stmt(false, body_block(empty_body), null, null, span_mod.span_new(0, 7), [], null), null)
+            let ids.StmtId explicit_pass ← ast.insert_stmt(make_pass_stmt(span_mod.span_new(9, 13), [], null), null)
+
+            assert ¬ stmt_is_pass(ast, empty_entry)
+            assert stmt_is_pass(ast, explicit_pass)
+            assert empty_entry.node.raw ≡ 0
+            assert explicit_pass.node.raw ≡ 1
+
+            let SourceAnchor pass_anchor ← anchor_for_stmt(ast, explicit_pass)
+            assert pass_anchor.node.same(explicit_pass.node)
+            assert span_mod.span_eq(pass_anchor.span, span_mod.span_new(9, 13))
+
+            let Program prog ← program_new(unit, null, [empty_entry, explicit_pass], [], [], span_mod.span_new(0, 13))
+            assert ¬ program_is_empty(prog)
+            assert span_mod.span_eq(program_span(prog), span_mod.span_new(0, 13))
+
+            let Program empty_prog ← program_new(unit, null, [], [], [], span_mod.span_empty(0))
+            assert program_is_empty(empty_prog)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "preserves #5217 SuperscriptPower (positive and negative) separately from method call" {
+        let ids.UnitId unit ← ids.make_unit_id(1)
+        let AstStore ast ← make_ast_store(unit)
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let symbol.SymbolId x_sym ← interner.intern("x")
+        let symbol.SymbolId spoof_sym ← interner.intern("__faber_glyph_power")
+
+        do {
+            let ids.ExprId x_pos ← ast.insert_expr(make_ident_expr(ident_new(x_sym, span_mod.span_new(0, 1))), null)
+            let ids.ExprId pow_pos ← insert_superscript_power(ast, x_pos, superscript_sign_from_negative(false), 2 ∷ u64, span_mod.span_new(1, 3), span_mod.span_new(0, 3), null)
+
+            let ids.ExprId x_neg ← ast.insert_expr(make_ident_expr(ident_new(x_sym, span_mod.span_new(4, 5))), null)
+            let ids.ExprId pow_neg ← insert_superscript_power(ast, x_neg, superscript_sign_from_negative(true), 12 ∷ u64, span_mod.span_new(5, 11), span_mod.span_new(4, 11), null)
+
+            let ids.ExprId x_call ← ast.insert_expr(make_ident_expr(ident_new(x_sym, span_mod.span_new(12, 13))), null)
+            let ids.ExprId member ← ast.insert_expr(make_member_expr(x_call, ident_new(spoof_sym, span_mod.span_new(14, 33)), span_mod.span_new(12, 33)), null)
+            let ids.ExprId exp_arg ← ast.insert_expr(make_lit_int_expr(2 ∷ u64, span_mod.span_new(34, 35)), null)
+            let ids.ExprId authored_call ← ast.insert_expr(make_call_expr(member, [], [make_argument(exp_arg, span_mod.span_new(34, 35))], span_mod.span_new(12, 36)), null)
+
+            assert expr_is_superscript_power(ast, pow_pos)
+            assert ¬ expr_is_call(ast, pow_pos)
+            assert expr_is_superscript_power(ast, pow_neg)
+            assert ¬ expr_is_call(ast, pow_neg)
+            assert expr_is_call(ast, authored_call)
+            assert ¬ expr_is_superscript_power(ast, authored_call)
+
+            let ExprNode neg_node ← ast.expr(pow_neg)
+            mut bool neg_matched ← false
+
+            match neg_node.kind {
+                case SuperscriptPowerExpr let operand, sign, magnitude, exponent_span {
+                    neg_matched ← operand.same(x_neg) and superscript_is_negative(sign) and magnitude ≡ (12 ∷ u64) and span_mod.span_eq(exponent_span, span_mod.span_new(5, 11))
+                }
+                default then neg_matched ← false
+            }
+
+            assert neg_matched
+
+            let list<ids.NodeId> pos_kids ← ast.children_of(pow_pos.node)
+            assert pos_kids.length() ≡ 1
+            assert pos_kids[0].same(x_pos.node)
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "retains deterministic ordering and rejects foreign-unit handles" {
+        let ids.UnitSequence units ← ids.make_unit_sequence()
+        let ids.UnitId u0 ← units.allocate()
+        let ids.UnitId u1 ← units.allocate()
+        let AstStore s0 ← make_ast_store(u0)
+        let AstStore s1 ← make_ast_store(u1)
+
+        do {
+            let ids.ExprId e0 ← s0.insert_expr(make_lit_int_expr(1 ∷ u64, span_mod.span_new(0, 1)), null)
+            let ids.ExprId e1 ← s1.insert_expr(make_lit_int_expr(2 ∷ u64, span_mod.span_new(0, 1)), null)
+            assert ¬ e0.same(e1)
+
+            mut bool rejected ← false
+
+            do {
+                let SourceAnchor ? ← anchor_for_expr(s0, e1)
+            }
+            catch err {
+                rejected ← storage.storage_error_tag(err) ≡ "foreign_unit"
+            }
+
+            assert rejected
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+}

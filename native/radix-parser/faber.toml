@@ -1,0 +1,19 @@
+[package]
+name = "radix_parser"
+version = "0.1.0"
+
+[build]
+kind = "lib"
+targets = ["rust", "clif"]
+
+[library]
+provider = "radix-parser"
+
+[paths]
+source = "src"
+
+[locale]
+locale = "en"
+
+[format]
+style = "common"
