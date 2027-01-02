@@ -250,6 +250,8 @@ pub struct BaselineOptions {
     pub library_home: Option<PathBuf>,
     /// Optional external formatter binary path hashed into `formatter_binary_sha256`.
     pub formatter_bin: Option<PathBuf>,
+    /// Number of parallel worker processes (`1` runs in-process sequentially).
+    pub jobs: usize,
 }
 
 /// Summary returned after a successful [`capture_baseline`] call.
@@ -316,6 +318,9 @@ pub struct VerifyReport {
 /// resolved, inventory discovery fails, blob collisions occur, staging verification fails, or
 /// filesystem operations fail.
 pub fn capture_baseline(options: &BaselineOptions) -> Result<BaselineReport, String> {
+    if options.jobs == 0 {
+        return Err("--jobs must be >= 1".to_owned());
+    }
     if fs::symlink_metadata(&options.out_dir).is_ok() {
         return Err(format!(
             "refusing to overwrite existing output path: {}",
@@ -357,35 +362,44 @@ pub fn capture_baseline(options: &BaselineOptions) -> Result<BaselineReport, Str
     let cargo_features = active_cargo_features();
 
     let inventory = run_inventory(&suite_abs, options.case_filter.as_deref())?;
+    let manifest_bytes = serialize_jsonl(&inventory.entries, "manifest row")?;
+    let output_dir_abs = absolutize_path(&options.out_dir)?;
+    let parent = output_dir_abs.parent().ok_or_else(|| {
+        format!(
+            "output directory {} has no parent directory for atomic staging",
+            output_dir_abs.display()
+        )
+    })?;
 
-    let mut rows = Vec::with_capacity(inventory.entries.len());
-    let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let mut per_case_elapsed_ms = BTreeMap::new();
-    let mut seen_paths = BTreeSet::new();
-
-    for inv in &inventory.entries {
-        if !seen_paths.insert(inv.path.as_str()) {
-            return Err(format!("duplicate baseline path detected: {}", inv.path));
-        }
-        let case_started = Instant::now();
-        let (row, row_blobs) =
-            capture_single_row(inv, Some(&repo_root), &cases_root_abs, &library_home_abs)?;
-        let elapsed = u64::try_from(case_started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        per_case_elapsed_ms.insert(inv.path.clone(), elapsed);
-        for (rel, bytes) in row_blobs {
-            if let Some(existing) = blobs.get(&rel)
-                && *existing != bytes
-            {
-                return Err(format!("content-addressed blob collision for {rel}"));
-            }
-            blobs.entry(rel).or_insert(bytes);
-        }
-        rows.push(row);
-    }
+    let (mut rows, blobs, per_case_elapsed_ms) = if options.jobs > 1 && inventory.entries.len() > 1
+    {
+        fs::create_dir_all(parent).map_err(|error| {
+            format!(
+                "cannot create parent directory {}: {error}",
+                parent.display()
+            )
+        })?;
+        let shard_count = options.jobs.min(inventory.entries.len());
+        crate::native_roundtrip::shard::run_parallel_shards(
+            &runner_exe,
+            &suite_abs,
+            &library_home_abs,
+            &manifest_bytes,
+            &inventory.entries,
+            shard_count,
+            parent,
+        )?
+    } else {
+        capture_rows_in_process(
+            &inventory.entries,
+            &repo_root,
+            &cases_root_abs,
+            &library_home_abs,
+        )?
+    };
 
     rows.sort_by(|left, right| left.path.cmp(&right.path));
 
-    let manifest_bytes = serialize_jsonl(&inventory.entries, "manifest row")?;
     let results_bytes = serialize_jsonl(&rows, "result row")?;
     let manifest_sha256 = handroll::sha256_hex(&manifest_bytes);
     let results_sha256 = handroll::sha256_hex(&results_bytes);
@@ -434,7 +448,6 @@ pub fn capture_baseline(options: &BaselineOptions) -> Result<BaselineReport, Str
         eligibility_blockers,
     };
 
-    let output_dir_abs = absolutize_path(&options.out_dir)?;
     let run_meta = RunMetadata {
         schema: SNAPSHOT_SCHEMA_VERSION,
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -445,12 +458,6 @@ pub fn capture_baseline(options: &BaselineOptions) -> Result<BaselineReport, Str
         runner_exe_abs: runner_exe.display().to_string(),
     };
 
-    let parent = output_dir_abs.parent().ok_or_else(|| {
-        format!(
-            "output directory {} has no parent directory for atomic staging",
-            output_dir_abs.display()
-        )
-    })?;
     fs::create_dir_all(parent).map_err(|error| {
         format!(
             "cannot create parent directory {}: {error}",
@@ -665,7 +672,7 @@ pub fn compare_snapshots(dir_a: &Path, dir_b: &Path) -> Result<(), String> {
 
 /// Capture one inventory row through A3 (`emit_reference_sections_and_reconstruct` +
 /// `canonicalize_document`) and A4 (`judge_case_outcome`).
-fn capture_single_row(
+pub(super) fn capture_single_row(
     inv: &InventoryEntry,
     repo_root: Option<&Path>,
     cases_root_abs: &Path,
@@ -675,7 +682,7 @@ fn capture_single_row(
     let raw_bytes = match fs::read(&canonical_path) {
         Ok(bytes) => bytes,
         Err(error) => {
-            let reason = format!("cannot read {}: {error}", canonical_path.display());
+            let reason = format!("cannot read {}: {error}", inv.path);
             let reference = ReferenceEntry {
                 schema: REFERENCE_SCHEMA_VERSION,
                 path: inv.path.clone(),
@@ -808,7 +815,9 @@ fn capture_single_row(
                     Some(NormalizationOutcomeInput {
                         status: map_normalize_failure_status(failure.status),
                         stage: failure.stage.as_str().to_owned(),
-                        reason: failure.reason,
+                        reason: failure.reason.map(|reason| {
+                            scrub_reason_paths(reason, &canonical_path, repo_root, &inv.path)
+                        }),
                         diagnostics,
                     })
                 } else {
@@ -882,7 +891,9 @@ fn capture_single_row(
                 let norm = NormalizationOutcomeInput {
                     status: map_normalize_failure_status(failure.status),
                     stage: failure.stage.as_str().to_owned(),
-                    reason: failure.reason,
+                    reason: failure.reason.map(|reason| {
+                        scrub_reason_paths(reason, &canonical_path, repo_root, &inv.path)
+                    }),
                     diagnostics,
                 };
                 (norm, None, false, false)
@@ -1616,7 +1627,68 @@ fn present_blobs(row: &BaselineResultRow) -> Vec<&BlobRef> {
     out
 }
 
-fn serialize_jsonl<T: Serialize>(rows: &[T], label: &str) -> Result<Vec<u8>, String> {
+fn capture_rows_in_process(
+    entries: &[InventoryEntry],
+    repo_root: &Path,
+    cases_root_abs: &Path,
+    library_home_abs: &Path,
+) -> Result<
+    (
+        Vec<BaselineResultRow>,
+        BTreeMap<String, Vec<u8>>,
+        BTreeMap<String, u64>,
+    ),
+    String,
+> {
+    let mut rows = Vec::with_capacity(entries.len());
+    let mut blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut per_case_elapsed_ms = BTreeMap::new();
+    let mut seen_paths = BTreeSet::new();
+
+    for inv in entries {
+        if !seen_paths.insert(inv.path.as_str()) {
+            return Err(format!("duplicate baseline path detected: {}", inv.path));
+        }
+        let case_started = Instant::now();
+        let (row, row_blobs) =
+            capture_single_row(inv, Some(repo_root), cases_root_abs, library_home_abs)?;
+        let elapsed = u64::try_from(case_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        per_case_elapsed_ms.insert(inv.path.clone(), elapsed);
+        for (rel, bytes) in row_blobs {
+            if let Some(existing) = blobs.get(&rel)
+                && *existing != bytes
+            {
+                return Err(format!("content-addressed blob collision for {rel}"));
+            }
+            blobs.entry(rel).or_insert(bytes);
+        }
+        rows.push(row);
+    }
+
+    Ok((rows, blobs, per_case_elapsed_ms))
+}
+
+fn scrub_reason_paths(
+    reason: String,
+    canonical_path: &Path,
+    repo_root: Option<&Path>,
+    relative_path: &str,
+) -> String {
+    let mut out = reason.replace(&canonical_path.display().to_string(), relative_path);
+    if let Some(root) = repo_root {
+        let root_str = root.display().to_string();
+        let with_slash = if root_str.ends_with('/') {
+            root_str.clone()
+        } else {
+            format!("{root_str}/")
+        };
+        out = out.replace(&with_slash, "");
+        out = out.replace(&root_str, ".");
+    }
+    out
+}
+
+pub(super) fn serialize_jsonl<T: Serialize>(rows: &[T], label: &str) -> Result<Vec<u8>, String> {
     let mut out = String::new();
     for row in rows {
         let line = serde_json::to_string(row)
@@ -1627,7 +1699,7 @@ fn serialize_jsonl<T: Serialize>(rows: &[T], label: &str) -> Result<Vec<u8>, Str
     Ok(out.into_bytes())
 }
 
-fn parse_jsonl<T: for<'de> Deserialize<'de>>(
+pub(super) fn parse_jsonl<T: for<'de> Deserialize<'de>>(
     bytes: &[u8],
     file_name: &str,
 ) -> Result<Vec<T>, String> {

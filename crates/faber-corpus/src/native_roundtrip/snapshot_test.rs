@@ -6,13 +6,15 @@
 use super::{
     BaselineEligibility, BaselineOptions, BaselineResultRow, MANIFEST_FILE, RESULTS_FILE,
     RUN_META_FILE, SNAPSHOT_FILE, SnapshotMetadata, SnapshotOptions, VerifyOptions,
-    capture_baseline, compare_snapshots, compute_eligibility, parse_jsonl, serialize_jsonl,
-    verify_snapshot,
+    capture_baseline, capture_rows_in_process, compare_snapshots, compute_eligibility, parse_jsonl,
+    scrub_reason_paths, serialize_jsonl, verify_snapshot,
 };
 use crate::native_roundtrip::inventory::{
-    InventoryDiscrepancy, InventoryEntry, ReconciliationReport,
+    InventoryDiscrepancy, InventoryEntry, ReconciliationReport, run_inventory,
 };
 use crate::native_roundtrip::outcome::{NormalizationStatus, OutcomeKind};
+use crate::native_roundtrip::reference::resolve_cases_root;
+use crate::native_roundtrip::shard::{BaselineShardOptions, run_baseline_shard};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,6 +37,7 @@ fn capture_fixture(
         case_filter: Some(PathBuf::from(case_path)),
         library_home: None,
         formatter_bin: None,
+        jobs: 1,
     })?;
     let bytes = fs::read(out_dir.join(RESULTS_FILE)).map_err(|error| error.to_string())?;
     let rows: Vec<BaselineResultRow> = parse_jsonl(&bytes, RESULTS_FILE)?;
@@ -188,6 +191,7 @@ fn baseline_refuses_to_overwrite_existing_output_path() -> Result<(), String> {
         )),
         library_home: None,
         formatter_bin: None,
+        jobs: 1,
     });
     assert!(err.is_err());
 
@@ -201,6 +205,7 @@ fn baseline_refuses_to_overwrite_existing_output_path() -> Result<(), String> {
         )),
         library_home: None,
         formatter_bin: None,
+        jobs: 1,
     });
     assert!(file_err.is_err());
 
@@ -451,4 +456,92 @@ fn eligibility_distinguishes_green_from_diagnostic_only_red() {
             .iter()
             .any(|b| b == "1 infrastructure_failure case(s)")
     );
+}
+
+#[test]
+fn scrub_reason_paths_replaces_absolute_case_and_repo_prefixes() {
+    let repo_root = Path::new("/tmp/fake-repo");
+    let case_abs = Path::new("/tmp/fake-repo/corpus/reference/case/a.fab");
+    let rel = "corpus/reference/case/a.fab";
+    let raw = format!(
+        "cannot reconstruct {}: sibling /tmp/fake-repo/corpus/reference/case/b.fab failed under /tmp/fake-repo",
+        case_abs.display()
+    );
+    let scrubbed = scrub_reason_paths(raw, case_abs, Some(repo_root), rel);
+    assert_eq!(
+        scrubbed,
+        "cannot reconstruct corpus/reference/case/a.fab: sibling corpus/reference/case/b.fab failed under ."
+    );
+    assert!(!scrubbed.contains("/tmp/fake-repo"));
+}
+
+#[test]
+fn shard_capture_matches_sequential_in_process_rows_and_blobs() -> Result<(), String> {
+    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let root = repo_root()
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let suite = root.join("corpus/reference");
+    let cases_root = resolve_cases_root(&suite)?;
+    let lib_home = root.join("native");
+
+    let mut entries = Vec::new();
+    for rel in [
+        "corpus/reference/case/sections/program-and-tests.fab",
+        "corpus/reference/case/sections/latin-sections.fab",
+        "corpus/reference/reject/pilcrow/format-type-unsupported-reject.fab",
+    ] {
+        let inv = run_inventory(&suite, Some(Path::new(rel)))?;
+        entries.extend(inv.entries);
+    }
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+
+    let (mut seq_rows, seq_blobs, _) =
+        capture_rows_in_process(&entries, &root, &cases_root, &lib_home)?;
+    seq_rows.sort_by(|left, right| left.path.cmp(&right.path));
+
+    let manifest_bytes = serialize_jsonl(&entries, "manifest row")?;
+    let manifest_path = temp.path().join(MANIFEST_FILE);
+    fs::write(&manifest_path, &manifest_bytes).map_err(|error| error.to_string())?;
+
+    let mut merged_rows = Vec::new();
+    let mut merged_blobs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for shard_index in 0..2usize {
+        let shard_dir = temp.path().join(format!("shard-{shard_index}"));
+        run_baseline_shard(&BaselineShardOptions {
+            suite: suite.clone(),
+            manifest: manifest_path.clone(),
+            out_dir: shard_dir.clone(),
+            shard_index,
+            shard_count: 2,
+            library_home: Some(lib_home.clone()),
+        })?;
+        let rows_bytes =
+            fs::read(shard_dir.join("rows.jsonl")).map_err(|error| error.to_string())?;
+        let shard_rows: Vec<BaselineResultRow> = parse_jsonl(&rows_bytes, "rows.jsonl")?;
+        for row in shard_rows {
+            for blob_ref in [
+                row.raw_program.as_ref(),
+                row.raw_test.as_ref(),
+                row.reconstructed.as_ref(),
+                row.canonical.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let bytes =
+                    fs::read(shard_dir.join(&blob_ref.blob)).map_err(|error| error.to_string())?;
+                merged_blobs.entry(blob_ref.blob.clone()).or_insert(bytes);
+            }
+            merged_rows.push(row);
+        }
+    }
+    merged_rows.sort_by(|left, right| left.path.cmp(&right.path));
+
+    assert_eq!(
+        serialize_jsonl(&seq_rows, "seq")?,
+        serialize_jsonl(&merged_rows, "merged")?
+    );
+    assert_eq!(seq_blobs, merged_blobs);
+    Ok(())
 }
