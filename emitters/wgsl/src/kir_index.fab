@@ -357,6 +357,8 @@ fn emit_unary_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.
 
     if nb.refusal_shape ≢ "" then throw wide_error(nb.refusal_shape, nb.refusal_reason)
 
+    if operand.code.starts_with("-") then return kir_locals.TypedExpr { code ← "(-(§))"(operand.code), wgsl_ty ← "i32" }
+
     return kir_locals.TypedExpr { code ← "(-§)"(operand.code), wgsl_ty ← "i32" }
 }
 
@@ -1564,4 +1566,28 @@ test "lowers proven U32 Div/Rem and refuses U32 Div by zero and I32 Div" {
     let kir_locals.BodyWriter w_bad_div ← make_writer(stg_ov, dec_bad_div)
     assert (expect_index_err(w_bad_div, dec_bad_div, rep_bad_div, div_zero)).shape ≡ "unproved-range"
     assert (expect_index_err(w_bad_div, dec_bad_div, rep_bad_div, div_i32)).shape ≡ "unsupported-wide-op"
+}
+
+test "parenthesizes negative constant in Unary(Neg) index expression and validates with naga" {
+    mut BodyBuilder b ← new_builder()
+    let signed neg_five ← add_int(mut b, "I64", "-5")
+    let signed neg_neg_five ← add_unary(mut b, "Neg", neg_five)
+    let signed zf ← add_f32(mut b, "0")
+    let signed st ← add_store(mut b, "b0", neg_neg_five, zf)
+    let body.Body decoded ← finish_body(mut b, [st])
+    let kir_admit.AdmittedStage stage ← make_stage("p_neg_idx", "k_neg_idx", 1, 1)
+    let kir_bounds.BoundsReport report ← kir_bounds.analyze_body(decoded, stage.launch)
+    assert report.ok
+
+    let kir_locals.BodyWriter w ← make_writer(stage, decoded)
+    let kir_locals.TypedExpr idx ← emit_buffer_index_expr(w, decoded, report, neg_neg_five) ⊥ kir_locals.TypedExpr { code ← "", wgsl_ty ← "" }
+    assert idx.wgsl_ty ≡ "i32"
+    assert idx.code ≡ "(-(-5i))"
+    assert ¬ idx.code.contains("--")
+
+    let string decls ← "@group(0) @binding(0) var<storage, read_write> b0: array<f32>;\n\n"
+    let string full_wgsl ← decls + kir_entry.emit_entry_module(w.entry, ["b0[§] = 0.0f;"(idx.code), "return;"])
+    assert ¬ full_wgsl.contains("--")
+    assert_no_64bit_tokens(full_wgsl)
+    validate_with_naga_if_present(full_wgsl)
 }
