@@ -16,8 +16,10 @@ address bounds with zero emitted artifacts.
 
 +++ faber
 import from "faber:console"
+import from "faber:fault"
 import from "faber:fs"
 import from "faber:fs/path"
+import from "faber:json" let json_codec
 import from "faber:process"
 import from "faber:value"
 
@@ -273,10 +275,132 @@ fn verify_mounted_wgsl_emitter_suite() → void {
     assert res.stdout_text.contains("6 passed; 0 failed")
 }
 
+fn sexp_scalar_buf(string name, string access, string scalar_ty) → string {
+    return «(object ("Buffer" (object ("access" (string "§")) ("align" (string "Element")) ("elem" (object ("Value" (object ("Scalar" (string "§")))))) ("name" (string "§")))))»(access, scalar_ty, name)
+}
+
+fn sexp_var_decl(signed var_id, string scalar_ty) → string {
+    return «(object ("Var" (object ("ty" (object ("Scalar" (string "§")))) ("var" (number §)))))»(scalar_ty, var_id)
+}
+
+fn sexp_var_ref(signed var_id) → string {
+    return «(object ("Var" (number §)))»(var_id)
+}
+
+fn sexp_const_int(string scalar_ty, string value_text) → string {
+    return «(object ("Const" (object ("Int" (object ("ty" (string "§")) ("value" (string "§")))))))»(scalar_ty, value_text)
+}
+
+fn sexp_let(signed var_id, string expr_sexp) → string {
+    return «(object ("Let" (object ("value" §) ("var" (number §)))))»(expr_sexp, var_id)
+}
+
+fn sexp_assign(signed var_id, string expr_sexp) → string {
+    return «(object ("Assign" (object ("value" §) ("var" (number §)))))»(expr_sexp, var_id)
+}
+
+fn sexp_arith(string op, string lhs_sexp, string rhs_sexp) → string {
+    return «(object ("Arith" (array (string "§") § §)))»(op, lhs_sexp, rhs_sexp)
+}
+
+fn sexp_unary(string op, string x_sexp) → string {
+    return «(object ("Unary" (array (string "§") §)))»(op, x_sexp)
+}
+
+fn sexp_load_tid_x(string param_name) → string {
+    return «(object ("Load" (object ("align" (string "Element")) ("from" (object ("Buffer" (object ("index" (object ("ThreadId" (string "X")))) ("param" (string "§")))))) ("width" (string "W1")))))»(param_name)
+}
+
+fn sexp_store_tid_x(string param_name, string value_sexp) → string {
+    return «(object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" (object ("ThreadId" (string "X")))) ("param" (string "§")))))) ("value" §) ("width" (string "W1")))))»(param_name, value_sexp)
+}
+
+fn wrap_32bit_kir(string prog_name, string stage_name, string scalar_ty, string body_arr) → string {
+    let string params_arr ← "(array § §)"(sexp_scalar_buf("b0", "Read", scalar_ty), sexp_scalar_buf("b1", "ReadWrite", scalar_ty))
+    let string tgt_json ← «"{\"schema\":1,\"id\":\"wgsl\",\"kind\":\"wgsl\",\"subgroup_width\":1,\"max_workgroup\":256,\"max_grid\":[65535,65535,65535],\"shared_bytes\":16384,\"shared_banks\":null,\"shared_pad\":0,\"vector_width_bytes\":16,\"vector_align\":\"natural\",\"uniform_control_required\":true,\"fragments\":[],\"routines\":[],\"math_library\":\"wgsl-builtins\",\"fill\":{\"grid_partial_cap\":1024,\"gemv_rows_per_workgroup\":8},\"max_private_bytes\":null,\"features\":[\"shared-memory\",\"workgroup-barrier\",\"subgroup-fold\",\"atomic-workgroup\",\"atomic-device\",\"dot\",\"packed\"]}"»
+    return «+++ toml↵↵+++ sexp kir↵(kir-programs↵(kir (object ("program" (object ("determinism" (string "Bounded")) ("extent_map" (object ("entries" (array)))) ("name" (string "§")) ("scratch" (array)) ("selection" (null)) ("stages" (array (object ("launch" (object ("grid" (array (object ("Literal" (number 1))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))) ("workgroup" (array (object ("Literal" (number 64))) (object ("Literal" (number 1))) (object ("Literal" (number 1))))))) ("span" (object ("First" (object ("reason" (string "Unstated")))))) ("work" (object ("Kernel" (object ("assumptions" (array)) ("body" §) ("domain" (string "Lane")) ("name" (string "§")) ("params" §) ("private" (array)) ("shared" (array)) ("signature" §)))))))) ("target" (string "wgsl")) ("tier" (string "Default")))) ("schema" (number 1)) ("target" (string §))))↵)↵»(prog_name, body_arr, stage_name, params_arr, params_arr, tgt_json)
+}
+
+fn assert_no_64bit_wgsl(string wgsl_src) → void {
+    assert ¬ wgsl_src.contains("i64")
+    assert ¬ wgsl_src.contains("u64")
+    assert ¬ wgsl_src.contains("I64")
+    assert ¬ wgsl_src.contains("U64")
+    assert ¬ wgsl_src.contains("f64")
+    assert ¬ wgsl_src.contains("F64")
+}
+
+fn validate_wgsl_with_naga_if_present(string wgsl_src, string label) → void {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(["naga", "--stdin-file-path", label], process.CaptureOptions { stdin ← wgsl_src })
+    }
+    catch err {
+        match err {
+            case fault.IoFault.NotFound let ? then return
+            case _ then panic "unexpected naga invocation failure"
+        }
+    }
+
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    assert status ≡ 0
+    assert stderr_text ≡ ""
+}
+
+fn extract_wgsl_from_envelope(string envelope_json) → string {
+    do {
+        let json doc ← json_codec.parse(envelope_json)
+        let value v ↤ doc
+        return value.get(v, "wgsl") ↦ string ⊥ ""
+    }
+    catch err {
+        let _ ? ← err
+        panic "invalid JSON envelope from faber-emit-wgsl"
+    }
+}
+
+@ public
+fn verify_pure_32bit_kir_cli() → void {
+    # Pure 32-bit I32: load, + 1, * 2, unary -, store
+    let list<string> i32_stmts ← [sexp_var_decl(1, "I32"), sexp_let(0, sexp_load_tid_x("b0")), sexp_assign(1, sexp_var_ref(0)), sexp_let(2, sexp_arith("Add", sexp_var_ref(1), sexp_const_int("I32", "1"))), sexp_let(3, sexp_arith("Mul", sexp_var_ref(2), sexp_const_int("I32", "2"))), sexp_let(4, sexp_unary("Neg", sexp_var_ref(3))), sexp_store_tid_x("b1", sexp_var_ref(4)), «(string "Return")»]
+    let string i32_body ← "(array §)"(i32_stmts.join(" "))
+    let CommandCapture i32_cap ← run_wgsl_cli_kir(wrap_32bit_kir("p_i32_32", "k_i32_32", "I32", i32_body))
+    assert i32_cap.status ≡ 0
+    assert ¬ i32_cap.stderr_text.contains("refusal")
+    let string i32_wgsl ← extract_wgsl_from_envelope(i32_cap.stdout_text)
+    assert i32_wgsl.contains("var<storage, read> b0: array<i32>;")
+    assert i32_wgsl.contains("var<storage, read_write> b1: array<i32>;")
+    assert i32_wgsl.contains("(v_1 + 1i)")
+    assert i32_wgsl.contains("(v_2 * 2i)")
+    assert i32_wgsl.contains("(-v_3)")
+    assert i32_wgsl.contains("b1[lid.x] = v_4;")
+    assert_no_64bit_wgsl(i32_wgsl)
+    validate_wgsl_with_naga_if_present(i32_wgsl, "pure_i32.wgsl")
+
+    # Pure 32-bit U32: load, + 1u, * 2u, store
+    let list<string> u32_stmts ← [sexp_var_decl(1, "U32"), sexp_let(0, sexp_load_tid_x("b0")), sexp_assign(1, sexp_var_ref(0)), sexp_let(2, sexp_arith("Add", sexp_var_ref(1), sexp_const_int("U32", "1"))), sexp_let(3, sexp_arith("Mul", sexp_var_ref(2), sexp_const_int("U32", "2"))), sexp_store_tid_x("b1", sexp_var_ref(3)), «(string "Return")»]
+    let string u32_body ← "(array §)"(u32_stmts.join(" "))
+    let CommandCapture u32_cap ← run_wgsl_cli_kir(wrap_32bit_kir("p_u32_32", "k_u32_32", "U32", u32_body))
+    assert u32_cap.status ≡ 0
+    assert ¬ u32_cap.stderr_text.contains("refusal")
+    let string u32_wgsl ← extract_wgsl_from_envelope(u32_cap.stdout_text)
+    assert u32_wgsl.contains("var<storage, read> b0: array<u32>;")
+    assert u32_wgsl.contains("var<storage, read_write> b1: array<u32>;")
+    assert u32_wgsl.contains("(v_1 + 1u)")
+    assert u32_wgsl.contains("(v_2 * 2u)")
+    assert u32_wgsl.contains("b1[lid.x] = v_3;")
+    assert_no_64bit_wgsl(u32_wgsl)
+    validate_wgsl_with_naga_if_present(u32_wgsl, "pure_u32.wgsl")
+}
+
 main {
     verify_compiler_layer_gate()
     verify_wgsl_cli_feature_refusal()
     verify_mounted_wgsl_emitter_suite()
+    verify_pure_32bit_kir_cli()
     console.out ⇇ "PASS wgsl int64 boundary suite\n"
 }
 
@@ -291,4 +415,8 @@ test "WGSL emitter CLI refuses direct KIR with int64 or float64 descriptor featu
 
 test "positive narrowing and direct KIR emitter refusals pass across all WGSL layers" {
     verify_mounted_wgsl_emitter_suite()
+}
+
+test "WGSL emitter CLI accepts pure 32-bit I32 and U32 buffer arithmetic kernels" {
+    verify_pure_32bit_kir_cli()
 }
