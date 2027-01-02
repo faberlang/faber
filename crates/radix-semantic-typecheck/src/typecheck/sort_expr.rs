@@ -209,9 +209,10 @@ fn is_sort_key_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
     }
 }
 
-/// Predicate for postfix triangle sort keys (#4979): existing scalar orderability
-/// (numeric, text, boolean), optionally wrapped in a single nullable (`T?`) since
-/// triangle glyphs explicitly specify missing-value placement.
+/// Predicate for postfix triangle sort keys (#4979, #5237): reuses selector-sort
+/// orderability (`is_sort_key_orderable`: scalars and nonempty orderable tuples),
+/// optionally wrapped in a single nullable (`T?`) since triangle glyphs explicitly
+/// specify missing-value placement.
 fn is_triangle_sort_key_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool {
     let ty = checker.resolve_inferred_type(ty);
     let (_, payload) = checker.types.peel_access_marker(ty);
@@ -222,7 +223,7 @@ fn is_triangle_sort_key_orderable(checker: &TypeChecker<'_>, ty: TypeId) -> bool
         Type::Option(inner) => checker.resolve_inferred_type(*inner),
         _ => payload,
     };
-    is_sort_orderable(checker, inner)
+    is_sort_key_orderable(checker, inner)
 }
 
 /// Check a keyed sort expression (`sort from|ref <source> by [<key> <triangle>, ...] [range|exclusive|inclusive <expr>]`).

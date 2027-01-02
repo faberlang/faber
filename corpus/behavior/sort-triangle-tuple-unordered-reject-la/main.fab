@@ -1,0 +1,16 @@
++++ toml
+locale = "la"
+origin = "faberlang/faber#5237"
+diagnostics = ["E1061"]
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Ordo {
+    sit iuncta<signatus, lista<signatus>> par
+}
+
+functio mala_iuncta_lista(lista<Ordo> ordines) → lista<Ordo> {
+    redde ordinata ex ordines secundum [par ▲]
+}

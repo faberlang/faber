@@ -1,0 +1,307 @@
++++ toml
+locale = "en"
+origin = "faberlang/faber#5237"
+
++++ faber
+import from "norma:console"
+
+class PairRow {
+    let tuple<signed, signed> pair
+    let signed id
+}
+
+class NestedRow {
+    let tuple<tuple<signed, string>, signed> key
+    let signed id
+}
+
+class MixedRow {
+    let tuple<signed, string, bool> key
+    let signed id
+}
+
+class FloatRow64 {
+    let tuple<f64, signed> key
+    let signed id
+}
+
+class FloatRow32 {
+    let tuple<f32, signed> key
+    let signed id
+}
+
+class NullPairRow {
+    let tuple<signed, signed> ∪ none pair
+    let signed id
+}
+
+class OptPairRow {
+    let tuple<signed, signed> pair optional
+    let signed id
+}
+
+class LabelPairRow {
+    let tuple<first: signed, second: signed> pair
+    let signed id
+}
+
+fn pair_ids(list<PairRow> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn nested_ids(list<NestedRow> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn mixed_ids(list<MixedRow> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn float64_ids(list<FloatRow64> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn float32_ids(list<FloatRow32> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn null_ids(list<NullPairRow> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn opt_ids(list<OptPairRow> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+fn label_ids(list<LabelPairRow> rows) → string {
+    mut string out ← ""
+
+    for from rows let r {
+        if out ≡ "" {
+            out ← "§"(r.id)
+        }
+        else {
+            out ← "§ §"(out, r.id)
+        }
+    }
+
+    return out
+}
+
+main {
+    # Basic pair, matching first components, tie-break on second key, stability, and i64::MIN.
+    let list<PairRow> repro ← [PairRow { pair ← [2, 1], id ← 2 }, PairRow { pair ← [1, 1], id ← 1 }]
+    let list<PairRow> repro_tri ← sort from repro by [pair ▲]
+    let list<PairRow> repro_sel ← sort via asc from repro let r {
+        return r.pair
+    }
+    assert repro_tri[0].id ≡ 1
+    assert repro_sel[0].id ≡ 1
+
+    let signed imin ← -9223372036854775807 - 1
+    let list<PairRow> pairs ← [PairRow { pair ← [2, 1], id ← 30 }, PairRow { pair ← [1, 2], id ← 20 }, PairRow { pair ← [1, 1], id ← 25 }, PairRow { pair ← [1, 1], id ← 15 }, PairRow { pair ← [imin, 0], id ← 40 }, PairRow { pair ← [1, 1], id ← 15 }]
+    let list<PairRow> pair_tri_asc ← sort from pairs by [pair ▲]
+    let list<PairRow> pair_sel_asc ← sort via asc from pairs let r {
+        return r.pair
+    }
+    let list<PairRow> pair_tri_desc ← sort from pairs by [pair ▼]
+    let list<PairRow> pair_sel_desc ← sort via desc from pairs let r {
+        return r.pair
+    }
+    assert pair_ids(pair_tri_asc) ≡ pair_ids(pair_sel_asc)
+    assert pair_ids(pair_tri_desc) ≡ pair_ids(pair_sel_desc)
+    console.out ⇇ "pair-asc: §\n"(pair_ids(pair_tri_asc))
+    console.out ⇇ "pair-desc: §\n"(pair_ids(pair_tri_desc))
+    console.out ⇇ "pair-tie-asc: §\n"(pair_ids(sort from pairs by [pair ▲, id ▲]))
+    console.out ⇇ "pair-tie-desc: §\n"(pair_ids(sort from pairs by [pair ▼, id ▲]))
+    console.out ⇇ "pair-orig: §\n"(pair_ids(pairs))
+
+    # Nested orderable tuples.
+    let list<NestedRow> nested ← [NestedRow { key ← [[1, "b"], 1], id ← 1 }, NestedRow { key ← [[1, "a"], 2], id ← 2 }, NestedRow { key ← [[1, "a"], 1], id ← 3 }, NestedRow { key ← [[2, "a"], 0], id ← 4 }]
+    let list<NestedRow> nested_tri_asc ← sort from nested by [key ▲]
+    let list<NestedRow> nested_sel_asc ← sort via asc from nested let r {
+        return r.key
+    }
+    let list<NestedRow> nested_tri_desc ← sort from nested by [key ▼]
+    let list<NestedRow> nested_sel_desc ← sort via desc from nested let r {
+        return r.key
+    }
+    assert nested_ids(nested_tri_asc) ≡ nested_ids(nested_sel_asc)
+    assert nested_ids(nested_tri_desc) ≡ nested_ids(nested_sel_desc)
+    console.out ⇇ "nested-asc: §\n"(nested_ids(nested_tri_asc))
+    console.out ⇇ "nested-desc: §\n"(nested_ids(nested_tri_desc))
+
+    # Mixed scalar types (signed, string, bool).
+    let list<MixedRow> mixed ← [MixedRow { key ← [1, "a", true], id ← 1 }, MixedRow { key ← [1, "a", false], id ← 2 }, MixedRow { key ← [1, "b", false], id ← 3 }, MixedRow { key ← [0, "z", true], id ← 4 }]
+    let list<MixedRow> mixed_tri_asc ← sort from mixed by [key ▲]
+    let list<MixedRow> mixed_sel_asc ← sort via asc from mixed let r {
+        return r.key
+    }
+    let list<MixedRow> mixed_tri_desc ← sort from mixed by [key ▼]
+    let list<MixedRow> mixed_sel_desc ← sort via desc from mixed let r {
+        return r.key
+    }
+    assert mixed_ids(mixed_tri_asc) ≡ mixed_ids(mixed_sel_asc)
+    assert mixed_ids(mixed_tri_desc) ≡ mixed_ids(mixed_sel_desc)
+    console.out ⇇ "mixed-asc: §\n"(mixed_ids(mixed_tri_asc))
+    console.out ⇇ "mixed-desc: §\n"(mixed_ids(mixed_tri_desc))
+
+    # Float component total order (f64): -NaN < -inf < -1 < -0.0 < +0.0 < 1 < +inf < +NaN.
+    let f64 pnan64 ← 0.0 / 0.0
+    let f64 nnan64 ← -pnan64
+    let f64 pinf64 ← 1.0 / 0.0
+    let f64 ninf64 ← -1.0 / 0.0
+    let f64 pzero64 ← 0.0
+    let f64 nzero64 ← -0.0
+    let list<FloatRow64> frows64 ← [FloatRow64 { key ← [pnan64, 0], id ← 1 }, FloatRow64 { key ← [pzero64, 1], id ← 2 }, FloatRow64 { key ← [nnan64, 0], id ← 3 }, FloatRow64 { key ← [nzero64, 2], id ← 4 }, FloatRow64 { key ← [pzero64, 0], id ← 5 }, FloatRow64 { key ← [pinf64, 0], id ← 6 }, FloatRow64 { key ← [ninf64, 0], id ← 7 }]
+    let list<FloatRow64> f64_tri_asc ← sort from frows64 by [key ▲]
+    let list<FloatRow64> f64_sel_asc ← sort via asc from frows64 let r {
+        return r.key
+    }
+    let list<FloatRow64> f64_tri_desc ← sort from frows64 by [key ▼]
+    let list<FloatRow64> f64_sel_desc ← sort via desc from frows64 let r {
+        return r.key
+    }
+    assert float64_ids(f64_tri_asc) ≡ float64_ids(f64_sel_asc)
+    assert float64_ids(f64_tri_desc) ≡ float64_ids(f64_sel_desc)
+    console.out ⇇ "f64-asc: §\n"(float64_ids(f64_tri_asc))
+    console.out ⇇ "f64-desc: §\n"(float64_ids(f64_tri_desc))
+
+    # Float component total order (f32).
+    let f32 pnan32 ← 0.0 / 0.0
+    let f32 nnan32 ← -pnan32
+    let f32 pzero32 ← 0.0
+    let f32 nzero32 ← -0.0
+    let list<FloatRow32> frows32 ← [FloatRow32 { key ← [pnan32, 0], id ← 1 }, FloatRow32 { key ← [pzero32, 1], id ← 2 }, FloatRow32 { key ← [nnan32, 0], id ← 3 }, FloatRow32 { key ← [nzero32, 2], id ← 4 }, FloatRow32 { key ← [pzero32, 0], id ← 5 }]
+    let list<FloatRow32> f32_tri_asc ← sort from frows32 by [key ▲]
+    let list<FloatRow32> f32_sel_asc ← sort via asc from frows32 let r {
+        return r.key
+    }
+    let list<FloatRow32> f32_tri_desc ← sort from frows32 by [key ▼]
+    let list<FloatRow32> f32_sel_desc ← sort via desc from frows32 let r {
+        return r.key
+    }
+    assert float32_ids(f32_tri_asc) ≡ float32_ids(f32_sel_asc)
+    assert float32_ids(f32_tri_desc) ≡ float32_ids(f32_sel_desc)
+    console.out ⇇ "f32-asc: §\n"(float32_ids(f32_tri_asc))
+    console.out ⇇ "f32-desc: §\n"(float32_ids(f32_tri_desc))
+
+    # Labeled tuple field.
+    let list<LabelPairRow> lrows ← [LabelPairRow { pair ← [2, 0], id ← 2 }, LabelPairRow { pair ← [1, 3], id ← 3 }, LabelPairRow { pair ← [1, 1], id ← 1 }]
+    console.out ⇇ "label-asc: §\n"(label_ids(sort from lrows by [pair ▲]))
+    console.out ⇇ "label-desc: §\n"(label_ids(sort from lrows by [pair ▼]))
+
+    # Outer optional tuple placement across all four triangles (union and optional field).
+    let list<NullPairRow> nrows ← [NullPairRow { pair ← [2, 0], id ← 1 }, NullPairRow { pair ← null, id ← 4 }, NullPairRow { pair ← [1, 2], id ← 2 }, NullPairRow { pair ← null, id ← 3 }, NullPairRow { pair ← [1, 1], id ← 5 }]
+    let list<OptPairRow> orows ← [OptPairRow { pair ← [2, 0], id ← 1 }, OptPairRow { id ← 4 }, OptPairRow { pair ← [1, 2], id ← 2 }, OptPairRow { id ← 3 }, OptPairRow { pair ← [1, 1], id ← 5 }]
+    let string n_asc_last ← null_ids(sort from nrows by [pair ▲, id ▲])
+    let string n_desc_last ← null_ids(sort from nrows by [pair ▼, id ▲])
+    let string n_asc_first ← null_ids(sort from nrows by [pair △, id ▲])
+    let string n_desc_first ← null_ids(sort from nrows by [pair ▽, id ▲])
+    assert opt_ids(sort from orows by [pair ▲, id ▲]) ≡ n_asc_last
+    assert opt_ids(sort from orows by [pair ▼, id ▲]) ≡ n_desc_last
+    assert opt_ids(sort from orows by [pair △, id ▲]) ≡ n_asc_first
+    assert opt_ids(sort from orows by [pair ▽, id ▲]) ≡ n_desc_first
+    console.out ⇇ "opt-asc-last: §\n"(n_asc_last)
+    console.out ⇇ "opt-desc-last: §\n"(n_desc_last)
+    console.out ⇇ "opt-asc-first: §\n"(n_asc_first)
+    console.out ⇇ "opt-desc-first: §\n"(n_desc_first)
+}
+
++++ text stdout
+pair-asc: 40 25 15 15 20 30
+pair-desc: 30 20 25 15 15 40
+pair-tie-asc: 40 15 15 25 20 30
+pair-tie-desc: 30 20 15 15 25 40
+pair-orig: 30 20 25 15 40 15
+nested-asc: 3 2 1 4
+nested-desc: 4 1 2 3
+mixed-asc: 4 2 1 3
+mixed-desc: 3 1 2 4
+f64-asc: 3 7 4 5 2 6 1
+f64-desc: 1 6 2 5 4 7 3
+f32-asc: 3 4 5 2 1
+f32-desc: 1 2 5 4 3
+label-asc: 1 3 2
+label-desc: 2 3 1
+opt-asc-last: 5 2 1 3 4
+opt-desc-last: 1 2 5 3 4
+opt-asc-first: 3 4 5 2 1
+opt-desc-first: 3 4 1 2 5

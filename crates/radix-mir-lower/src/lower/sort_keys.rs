@@ -4,11 +4,14 @@
 //! `list<T>` snapshot of the source collection. Each key applies its direction
 //! (`▲`/`▼`/`△`/`▽`) and missing-value placement (`nulls_first` vs `nulls_last`)
 //! independently, falling through to subsequent keys on ties (including when
-//! both values on an earlier key are absent). Present values compare directly
-//! with `<` / `>` (never negating signed integers, so `i64::MIN` cannot overflow);
-//! booleans compare with `false < true` using logical ops because the Cranelift
-//! backend does not lower ordering operators on `bool`; floating-point keys route
-//! through `MirCollectionOp::Compare` (IEEE 754 total order, matching selector sort).
+//! both values on an earlier key are absent). Present nonempty orderable tuples
+//! compare lexicographically component-by-component, falling through to the next
+//! sort key only when the entire tuple ties. Present scalar values compare
+//! directly with `<` / `>` (never negating signed integers, so `i64::MIN` cannot
+//! overflow); booleans compare with `false < true` using logical ops because the
+//! Cranelift backend does not lower ordering operators on `bool`; floating-point
+//! values route through `MirCollectionOp::Compare` (IEEE 754 total order,
+//! matching selector sort).
 //!
 //! Optional trailing observation ranges (`range`/`exclusive`/`inclusive`, #4983)
 //! apply after sorting, intersecting the requested zero-based positions with
@@ -23,8 +26,6 @@ struct SortKeyPlan {
     direction: radix_hir::HirSortKeyDirection,
     field_ty: TypeId,
     option_inner: Option<TypeId>,
-    is_bool: bool,
-    is_float: bool,
 }
 
 struct SortRangeBound {
@@ -43,6 +44,18 @@ impl FunctionBuilder<'_> {
         id
     }
 
+    fn peel_sort_value_type(&self, ty: TypeId) -> TypeId {
+        let mut cursor = self.types.peel_access_marker(ty).1;
+        for _ in 0..64 {
+            let peeled = self.types.peel_access_marker(cursor).1;
+            match self.types.get(peeled) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => cursor = *inner,
+                _ => return peeled,
+            }
+        }
+        cursor
+    }
+
     fn peel_sort_key_plan(&self, key: &radix_hir::HirSortKey) -> Option<SortKeyPlan> {
         let raw_ty = key.ty?;
         let field_ty = self.types.peel_access_marker(raw_ty).1;
@@ -54,35 +67,12 @@ impl FunctionBuilder<'_> {
                 Type::Alias(_, inner) | Type::Ref(_, inner) => cursor = *inner,
                 Type::Option(inner) => {
                     option_inner = Some(*inner);
-                    cursor = *inner;
                     break;
                 }
-                _ => {
-                    cursor = peeled;
-                    break;
-                }
+                _ => break,
             }
         }
-        let mut scalar = cursor;
-        for _ in 0..64 {
-            let peeled = self.types.peel_access_marker(scalar).1;
-            match self.types.get(peeled) {
-                Type::Alias(_, inner) | Type::Ref(_, inner) => scalar = *inner,
-                _ => {
-                    scalar = peeled;
-                    break;
-                }
-            }
-        }
-        let is_bool = matches!(self.types.get(scalar), Type::Primitive(Primitive::Bool));
-        let is_float = matches!(
-            self.types.get(scalar),
-            Type::Primitive(Primitive::Float)
-                | Type::SizedNumeric(Primitive::Float, _)
-                | Type::PolicyFloat(_, _)
-                | Type::RangedFloat { .. }
-        );
-        Some(SortKeyPlan { name: key.name, direction: key.direction, field_ty, option_inner, is_bool, is_float })
+        Some(SortKeyPlan { name: key.name, direction: key.direction, field_ty, option_inner })
     }
 
     /// Lower a triangle-keyed sort expression without mutating its source.
@@ -955,7 +945,7 @@ impl FunctionBuilder<'_> {
         let is_desc = plan.direction.is_descending();
         let nulls_first = plan.direction.nulls_first();
 
-        let (va_local, vb_local) = if let Some(inner_ty) = plan.option_inner {
+        let (value_ty, va_local, vb_local) = if let Some(inner_ty) = plan.option_inner {
             let b_nil_local = self.push_sort_local(bool_ty, span);
             let a_nil = self.assign_temp(
                 MirValueKind::Option(MirOptionOp::IsNil(MirOperand::Place(MirPlace::local(ka_local)))),
@@ -1039,16 +1029,109 @@ impl FunctionBuilder<'_> {
             );
             self.assign(MirPlace::local(va_local), va, inner_mir_ty, span);
             self.assign(MirPlace::local(vb_local), vb, inner_mir_ty, span);
-            (va_local, vb_local)
+            (inner_ty, va_local, vb_local)
         } else {
-            (ka_local, kb_local)
+            (plan.field_ty, ka_local, kb_local)
         };
+
+        self.emit_sort_value_compare(
+            value_ty,
+            va_local,
+            vb_local,
+            is_desc,
+            take_right,
+            decided_block,
+            next_key_block,
+            int_ty,
+            bool_ty,
+            span,
+        );
+    }
+
+    /// Compare two present sort-key values (scalars or nonempty orderable tuples).
+    ///
+    /// Tuples compare lexicographically component-by-component, branching to
+    /// `decided_block` at the first differing element and reaching `next_key_block`
+    /// only when every element ties.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_sort_value_compare(
+        &mut self,
+        value_ty: TypeId,
+        va_local: MirLocalId,
+        vb_local: MirLocalId,
+        is_desc: bool,
+        take_right: MirLocalId,
+        decided_block: MirBlockId,
+        next_key_block: MirBlockId,
+        int_ty: MirType,
+        bool_ty: MirType,
+        span: Span,
+    ) {
+        let resolved_ty = self.peel_sort_value_type(value_ty);
+        if let Type::Tuple(elements) = self.types.get(resolved_ty)
+            && !elements.is_empty()
+        {
+            let elements = elements.clone();
+            let last_idx = elements.len() - 1;
+            for (idx, elem_ty) in elements.into_iter().enumerate() {
+                let Ok(index_i64) = i64::try_from(idx) else {
+                    self.errors
+                        .push(MirError::not_yet(span, "tuple sort key arity exceeds i64"));
+                    self.terminate_current(MirTerminatorKind::Goto(next_key_block), span);
+                    return;
+                };
+                let elem_mir_ty = MirType::semantic(elem_ty);
+                let ea_local = self.push_sort_local(elem_mir_ty, span);
+                let eb_local = self.push_sort_local(elem_mir_ty, span);
+                let mut ea_place = MirPlace::local(va_local);
+                ea_place
+                    .projections
+                    .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(index_i64))));
+                let mut eb_place = MirPlace::local(vb_local);
+                eb_place
+                    .projections
+                    .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(index_i64))));
+                self.assign(MirPlace::local(ea_local), MirOperand::Place(ea_place), elem_mir_ty, span);
+                self.assign(MirPlace::local(eb_local), MirOperand::Place(eb_place), elem_mir_ty, span);
+
+                let elem_next_block = if idx == last_idx {
+                    next_key_block
+                } else {
+                    self.fresh_block(span)
+                };
+                self.emit_sort_value_compare(
+                    elem_ty,
+                    ea_local,
+                    eb_local,
+                    is_desc,
+                    take_right,
+                    decided_block,
+                    elem_next_block,
+                    int_ty,
+                    bool_ty,
+                    span,
+                );
+                if idx != last_idx {
+                    self.switch_to(elem_next_block);
+                }
+            }
+            return;
+        }
+
+        let is_bool = matches!(self.types.get(resolved_ty), Type::Primitive(Primitive::Bool));
+        let is_float = matches!(
+            self.types.get(resolved_ty),
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
+        );
 
         // Compare present values directly (no negation, so i64::MIN descending cannot overflow).
         // Floating-point keys route through `MirCollectionOp::Compare` (IEEE 754 total order,
         // matching selector sort) rather than paired `Lt`/`Gt`, so `±NaN`, `±0.0`, infinities,
         // and ordinary floats order totally and only genuine ties (`cmp == 0`) fall through.
-        let cmp_local = if plan.is_float {
+        let cmp_local = if is_float {
             let cmp = self.runtime_call_value(
                 MirIntrinsic::Collection(MirCollectionOp::Compare),
                 vec![
@@ -1075,7 +1158,7 @@ impl FunctionBuilder<'_> {
                 span,
             )
         } else {
-            self.emit_scalar_strictly_precedes(vb_local, va_local, is_desc, plan.is_bool, bool_ty, span)
+            self.emit_scalar_strictly_precedes(vb_local, va_local, is_desc, is_bool, bool_ty, span)
         };
         let right_wins_block = self.fresh_block(span);
         let check_left_wins = self.fresh_block(span);
@@ -1109,7 +1192,7 @@ impl FunctionBuilder<'_> {
                 span,
             )
         } else {
-            self.emit_scalar_strictly_precedes(va_local, vb_local, is_desc, plan.is_bool, bool_ty, span)
+            self.emit_scalar_strictly_precedes(va_local, vb_local, is_desc, is_bool, bool_ty, span)
         };
         self.terminate_current(
             MirTerminatorKind::Branch { condition: left_wins, then_block: left_wins_block, else_block: next_key_block },
