@@ -884,6 +884,7 @@ impl<'a> FunctionBuilder<'a> {
             }
         };
         if conversion.is_none()
+            && !self.is_device_lowering()
             && let Some(plan) = self.types.named_group_reductions.get(&expr.id.0).copied()
         {
             return self.lower_named_record_group_reduction(reduction, plan);
