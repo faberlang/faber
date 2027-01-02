@@ -118,16 +118,7 @@ fn require_proven_node_type(kir_bounds.BoundsReport report, signed node_id) → 
     return map_narrow_scalar_wgsl(nb.kir_ty)
 }
 
-@ public
-fn require_proven_var_type(kir_bounds.BoundsReport report, signed var_id) → string ⇥ kir_locals.CodegenError {
-    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
-
-    if idx ≺ 0 or idx ≽ report.vars.length() {
-        throw ref_error("undefined-local", "bounds report has no entry for variable §"(var_id))
-    }
-
-    let kir_bounds.VarBound vb ← report.vars[idx]
-
+fn require_proven_var_bound(kir_bounds.VarBound vb) → string ⇥ kir_locals.CodegenError {
     if vb.is_wide {
         let bool valid_narrow ← vb.narrowed_ty ∈ ["u32", "i32"]
 
@@ -143,6 +134,39 @@ fn require_proven_var_type(kir_bounds.BoundsReport report, signed var_id) → st
     if vb.narrowed_ty ∈ ["u32", "i32"] then return vb.narrowed_ty
 
     return map_narrow_scalar_wgsl(vb.kir_ty)
+}
+
+fn lookup_var_bound(kir_bounds.BoundsReport report, signed node_id, signed var_id) → kir_bounds.VarBound ∪ none {
+    if node_id ≽ 0 then return kir_bounds.node_var_bound(report, node_id)
+
+    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
+
+    if idx ≺ 0 or idx ≽ report.vars.length() {
+        return null
+    }
+
+    return report.vars[idx]
+}
+
+@ public
+fn require_proven_node_var_type(kir_bounds.BoundsReport report, signed node_id, signed var_id) → string ⇥ kir_locals.CodegenError {
+    let kir_bounds.VarBound ∪ none vb_opt ← kir_bounds.node_var_bound(report, node_id)
+
+    if vb_opt ⊨ none then throw ref_error("undefined-local", "bounds report has no entry for variable § at node §"(var_id, node_id))
+
+    let kir_bounds.VarBound vb ↤ vb_opt
+    return require_proven_var_bound(vb)
+}
+
+@ public
+fn require_proven_var_type(kir_bounds.BoundsReport report, signed var_id) → string ⇥ kir_locals.CodegenError {
+    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
+
+    if idx ≺ 0 or idx ≽ report.vars.length() {
+        throw ref_error("undefined-local", "bounds report has no entry for variable §"(var_id))
+    }
+
+    return require_proven_var_bound(report.vars[idx])
 }
 
 fn check_expr_node_bounds(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed node_id) → void ⇥ kir_locals.CodegenError {
@@ -244,17 +268,22 @@ fn emit_const_index_expr(kir_locals.BodyWriter w, body.Node node, kir_bounds.Nod
     throw type_error("unsupported-type", "integer constant type `§` is unsupported on WGSL"(node.ty))
 }
 
-fn var_is_wide_in_report(kir_bounds.BoundsReport report, signed var_id) → bool {
-    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
+fn var_is_wide_in_report(kir_bounds.BoundsReport report, signed node_id, signed var_id) → bool {
+    let kir_bounds.VarBound ∪ none vb_opt ← lookup_var_bound(report, node_id, var_id)
 
-    if idx ≺ 0 or idx ≽ report.vars.length() {
-        return false
-    }
+    if vb_opt ⊨ none then return false
 
-    return report.vars[idx].is_wide
+    let kir_bounds.VarBound vb ↤ vb_opt
+    return vb.is_wide
 }
 
-fn emit_var_index_expr(kir_locals.BodyWriter w, kir_bounds.BoundsReport report, body.Node node, kir_bounds.NodeBound nb, string wide_ty) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
+fn require_var_type_for(kir_bounds.BoundsReport report, signed node_id, signed var_id) → string ⇥ kir_locals.CodegenError {
+    if node_id ≽ 0 then return require_proven_node_var_type(report, node_id, var_id)
+
+    return require_proven_var_type(report, var_id)
+}
+
+fn emit_var_index_expr(kir_locals.BodyWriter w, kir_bounds.BoundsReport report, signed node_id, body.Node node, kir_bounds.NodeBound nb, string wide_ty) → kir_locals.TypedExpr ⇥ kir_locals.CodegenError {
     let kir_locals.LocalSlot ∪ none found ← kir_locals.lookup_local(w, node.var)
 
     if found ⊨ none then throw ref_error("undefined-local", "program `§`, stage `§`: reference to undefined local var `§`"(w.entry.program_name, w.entry.logical_name, node.var))
@@ -263,8 +292,8 @@ fn emit_var_index_expr(kir_locals.BodyWriter w, kir_bounds.BoundsReport report, 
 
     if slot.wgsl_ty ∉ ["u32", "i32"] then throw type_error("type-mismatch", "program `§`, stage `§`: local `§` has non-index type `§`"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, slot.wgsl_ty))
 
-    if nb.is_wide or var_is_wide_in_report(report, node.var) {
-        let string var_ty ← require_proven_var_type(report, node.var)
+    if nb.is_wide or var_is_wide_in_report(report, node_id, node.var) {
+        let string var_ty ← require_proven_node_var_type(report, node_id, node.var)
         let string expected ← when nb.is_wide then wide_ty else var_ty
 
         if slot.wgsl_ty ≢ expected or var_ty ≢ expected {
@@ -425,7 +454,7 @@ fn emit_proven_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds
     switch node.kind {
         case "GroupId", "ThreadId", "GroupSize" then return emit_builtin_index_expr(w, node, nb, wide_ty)
         case "Const" then return emit_const_index_expr(w, node, nb, wide_ty)
-        case "Var" then return emit_var_index_expr(w, report, node, nb, wide_ty)
+        case "Var" then return emit_var_index_expr(w, report, node_id, node, nb, wide_ty)
         case "Convert" then return emit_convert_index_expr(w, decoded, report, node, nb, wide_ty)
         case "Unary" then return emit_unary_index_expr(w, decoded, report, node, nb, wide_ty)
         case "Arith" then return emit_arith_index_expr(w, decoded, report, node, nb, wide_ty)
@@ -524,7 +553,7 @@ fn emit_buffer_index_expr(kir_locals.BodyWriter w, body.Body decoded, kir_bounds
 }
 
 @ public
-fn emit_index_var_stmt(mut kir_locals.BodyWriter w, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+fn emit_index_var_stmt_at(mut kir_locals.BodyWriter w, kir_bounds.BoundsReport report, signed stmt_id, body.Node stmt) → void ⇥ kir_locals.CodegenError {
     if stmt.kind ≢ "Var" then throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: expected `Var` statement, got `§`"(w.entry.program_name, w.entry.logical_name, stmt.kind))
 
     if stmt.ty ∉ ["I64", "U64"] {
@@ -534,7 +563,7 @@ fn emit_index_var_stmt(mut kir_locals.BodyWriter w, kir_bounds.BoundsReport repo
 
     if stmt.type_kind ≢ "Scalar" then throw type_error("unsupported-type", "program `§`, stage `§`: non-scalar `Var` type kind `§` is unsupported on WGSL"(w.entry.program_name, w.entry.logical_name, stmt.type_kind))
 
-    let string wgsl_ty ← require_proven_var_type(report, stmt.var)
+    let string wgsl_ty ← require_var_type_for(report, stmt_id, stmt.var)
     let string expected ← when stmt.ty ≡ "U64" then "u32" else "i32"
 
     if wgsl_ty ≢ expected then throw wide_error("type-mismatch", "wide `Var` § type `§` narrowed to `§`, expected `§`"(stmt.var, stmt.ty, wgsl_ty, expected))
@@ -544,18 +573,23 @@ fn emit_index_var_stmt(mut kir_locals.BodyWriter w, kir_bounds.BoundsReport repo
 }
 
 @ public
-fn emit_index_let_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+fn emit_index_var_stmt(mut kir_locals.BodyWriter w, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    emit_index_var_stmt_at(mut w, report, -1, stmt)
+}
+
+@ public
+fn emit_index_let_stmt_at(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed stmt_id, body.Node stmt) → void ⇥ kir_locals.CodegenError {
     if stmt.kind ≢ "Let" or stmt.children.length() ≢ 1 {
         throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Let` statement requires 1 value expression"(w.entry.program_name, w.entry.logical_name))
     }
 
     let signed expr_id ← stmt.children[0]
     check_expr_node_bounds(w, decoded, report, expr_id)
-    let bool wide_var ← report.nodes[expr_id].is_wide or var_is_wide_in_report(report, stmt.var)
+    let bool wide_var ← report.nodes[expr_id].is_wide or var_is_wide_in_report(report, stmt_id, stmt.var)
     mut string proven_var_ty ← ""
 
     if wide_var {
-        proven_var_ty ← require_proven_var_type(report, stmt.var)
+        proven_var_ty ← require_var_type_for(report, stmt_id, stmt.var)
     }
 
     let kir_locals.TypedExpr rhs ← emit_proven_index_expr(w, decoded, report, expr_id)
@@ -569,7 +603,12 @@ fn emit_index_let_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bound
 }
 
 @ public
-fn emit_index_assign_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+fn emit_index_let_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    emit_index_let_stmt_at(mut w, decoded, report, -1, stmt)
+}
+
+@ public
+fn emit_index_assign_stmt_at(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, signed stmt_id, body.Node stmt) → void ⇥ kir_locals.CodegenError {
     if stmt.kind ≢ "Assign" or stmt.children.length() ≢ 1 {
         throw stmt_error("invalid", "malformed-stmt", "program `§`, stage `§`: `Assign` statement requires 1 value expression"(w.entry.program_name, w.entry.logical_name))
     }
@@ -582,8 +621,8 @@ fn emit_index_assign_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bo
 
     if ¬ slot.is_mutable then throw stmt_error("invalid", "immutable-assign", "program `§`, stage `§`: cannot assign to immutable local `§` (var_id §)"(w.entry.program_name, w.entry.logical_name, slot.wgsl_name, stmt.var))
 
-    if var_is_wide_in_report(report, stmt.var) {
-        let string var_ty ← require_proven_var_type(report, stmt.var)
+    if var_is_wide_in_report(report, stmt_id, stmt.var) {
+        let string var_ty ← require_var_type_for(report, stmt_id, stmt.var)
 
         if var_ty ≢ slot.wgsl_ty then throw wide_error("type-mismatch", "wide `Assign` to `§` has proven type `§` vs slot type `§`"(slot.wgsl_name, var_ty, slot.wgsl_ty))
     }
@@ -593,6 +632,11 @@ fn emit_index_assign_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bo
     if rhs.wgsl_ty ≢ slot.wgsl_ty then throw type_error("type-mismatch", "program `§`, stage `§`: cannot assign `§` expression to `§` local `§`"(w.entry.program_name, w.entry.logical_name, rhs.wgsl_ty, slot.wgsl_ty, slot.wgsl_name))
 
     kir_locals.emit_line(mut w, "§ = §;"(slot.wgsl_name, rhs.code))
+}
+
+@ public
+fn emit_index_assign_stmt(mut kir_locals.BodyWriter w, body.Body decoded, kir_bounds.BoundsReport report, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    emit_index_assign_stmt_at(mut w, decoded, report, -1, stmt)
 }
 
 +++ faber test

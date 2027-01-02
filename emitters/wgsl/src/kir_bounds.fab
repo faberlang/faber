@@ -75,6 +75,7 @@ class BoundsReport {
     let list<NodeBound> nodes
     let list<VarBound> vars
     let map<signed, signed> var_index
+    let list<signed> node_var_slot = []
     let bool ok
     let string refusal_shape
     let string refusal_reason
@@ -86,6 +87,7 @@ class ParsedInf {
 }
 
 class VarSnapshot {
+    let signed decl_slot
     let string kir_ty
     let bool is_wide
     let bool assigned
@@ -129,6 +131,7 @@ class Analyzer {
     mut list<NodeDraft> nodes
     mut list<VarDraft> vars
     mut map<signed, signed> var_index
+    mut list<signed> node_var_slot
     mut map<signed, list<signed>> var_expr_defs
 }
 
@@ -240,12 +243,12 @@ fn clone_env(map<signed, VarSnapshot> src) → map<signed, VarSnapshot> {
     return out
 }
 
-fn snapshot_from_node(NodeDraft d) → VarSnapshot {
-    return VarSnapshot { kir_ty ← d.kir_ty, is_wide ← d.is_wide, assigned ← true, proved ← d.proved, lo ← d.lo, hi ← d.hi, refusal_shape ← d.refusal_shape, refusal_reason ← d.refusal_reason }
+fn snapshot_from_node(signed decl_slot, NodeDraft d) → VarSnapshot {
+    return VarSnapshot { decl_slot ← decl_slot, kir_ty ← d.kir_ty, is_wide ← d.is_wide, assigned ← true, proved ← d.proved, lo ← d.lo, hi ← d.hi, refusal_shape ← d.refusal_shape, refusal_reason ← d.refusal_reason }
 }
 
 fn join_assigned_snapshots(signed var_id, VarSnapshot a, VarSnapshot b) → VarSnapshot {
-    if a.kir_ty ≢ b.kir_ty then return VarSnapshot { kir_ty ← a.kir_ty, is_wide ← a.is_wide or b.is_wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "unproved-range", refusal_reason ← "variable § has conflicting branch types (`§` vs `§`)"(var_id, a.kir_ty, b.kir_ty) }
+    if a.kir_ty ≢ b.kir_ty then return VarSnapshot { decl_slot ← a.decl_slot, kir_ty ← a.kir_ty, is_wide ← a.is_wide or b.is_wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "unproved-range", refusal_reason ← "variable § has conflicting branch types (`§` vs `§`)"(var_id, a.kir_ty, b.kir_ty) }
 
     if ¬ a.proved then return a
 
@@ -255,19 +258,19 @@ fn join_assigned_snapshots(signed var_id, VarSnapshot a, VarSnapshot b) → VarS
     let inf hi ← max_inf(a.hi, b.hi)
 
     if is_int_ty(a.kir_ty) and ¬ fits_32bit_carrier(a.kir_ty, lo, hi) {
-        return VarSnapshot { kir_ty ← a.kir_ty, is_wide ← a.is_wide, assigned ← true, proved ← false, lo ← lo, hi ← hi, refusal_shape ← "bounds-exceed-32bit", refusal_reason ← "joined range [§, §] for variable § exceeds 32-bit WGSL carrier bounds"(lo, hi, var_id) }
+        return VarSnapshot { decl_slot ← a.decl_slot, kir_ty ← a.kir_ty, is_wide ← a.is_wide, assigned ← true, proved ← false, lo ← lo, hi ← hi, refusal_shape ← "bounds-exceed-32bit", refusal_reason ← "joined range [§, §] for variable § exceeds 32-bit WGSL carrier bounds"(lo, hi, var_id) }
     }
 
-    return VarSnapshot { kir_ty ← a.kir_ty, is_wide ← a.is_wide, assigned ← true, proved ← true, lo ← lo, hi ← hi, refusal_shape ← "", refusal_reason ← "" }
+    return VarSnapshot { decl_slot ← a.decl_slot, kir_ty ← a.kir_ty, is_wide ← a.is_wide, assigned ← true, proved ← true, lo ← lo, hi ← hi, refusal_shape ← "", refusal_reason ← "" }
 }
 
 fn unassigned_branch_snapshot(signed var_id, VarSnapshot a, VarSnapshot b) → VarSnapshot {
     let string ty ← when a.kir_ty ≢ "" then a.kir_ty else b.kir_ty
     let bool wide ← a.is_wide or b.is_wide
 
-    if wide then return VarSnapshot { kir_ty ← ty, is_wide ← true, assigned ← false, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "unassigned-wide-var", refusal_reason ← "wide variable § is unassigned along a control-flow path"(var_id) }
+    if wide then return VarSnapshot { decl_slot ← a.decl_slot, kir_ty ← ty, is_wide ← true, assigned ← false, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "unassigned-wide-var", refusal_reason ← "wide variable § is unassigned along a control-flow path"(var_id) }
 
-    return VarSnapshot { kir_ty ← ty, is_wide ← false, assigned ← false, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "", refusal_reason ← "" }
+    return VarSnapshot { decl_slot ← a.decl_slot, kir_ty ← ty, is_wide ← false, assigned ← false, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "", refusal_reason ← "" }
 }
 
 fn join_branch_snapshot(signed var_id, VarSnapshot a, VarSnapshot b) → VarSnapshot {
@@ -294,15 +297,15 @@ fn join_env(map<signed, VarSnapshot> base, map<signed, VarSnapshot> a, map<signe
     return out
 }
 
-fn ensure_var_idx(mut Analyzer ctx, signed var_id, string kir_ty, bool is_wide) → signed {
-    let signed existing ← ctx.var_index.get(var_id) ⁇ (-1)
-
-    if existing ≽ 0 then return existing
-
+fn alloc_var_slot(mut Analyzer ctx, signed var_id, string kir_ty, bool is_wide) → signed {
     let signed idx ← ctx.vars.length()
     let VarDraft vd ← VarDraft { var_id ← var_id, kir_ty ← kir_ty, is_wide ← is_wide, assigned ← false, proved ← false, lo ← 0, hi ← 0, eligible_use ← false, escaped_use ← false, refusal_shape ← "", refusal_reason ← "" }
     ctx.vars.append(vd)
-    ctx.var_index.put(var_id, idx)
+
+    if ¬ ctx.var_index.has(var_id) {
+        ctx.var_index.put(var_id, idx)
+    }
+
     return idx
 }
 
@@ -313,7 +316,7 @@ fn apply_unassigned_wide(mut VarDraft vd) → void {
     }
 }
 
-fn set_var_mismatch(mut VarDraft vd, signed var_id, string target_ty, string val_ty, bool wide) → VarSnapshot {
+fn set_var_mismatch(mut VarDraft vd, signed decl_slot, signed var_id, string target_ty, string val_ty, bool wide) → VarSnapshot {
     vd.assigned ← true
     vd.proved ← false
     vd.is_wide ← wide
@@ -323,10 +326,10 @@ fn set_var_mismatch(mut VarDraft vd, signed var_id, string target_ty, string val
         vd.refusal_reason ← "assignment to wide variable § has mismatched type (`§` vs `§`)"(var_id, target_ty, val_ty)
     }
 
-    return VarSnapshot { kir_ty ← target_ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← vd.refusal_shape, refusal_reason ← vd.refusal_reason }
+    return VarSnapshot { decl_slot ← decl_slot, kir_ty ← target_ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← vd.refusal_shape, refusal_reason ← vd.refusal_reason }
 }
 
-fn record_loop_var_assign(mut VarDraft vd, signed var_id, NodeDraft val) → VarSnapshot {
+fn record_loop_var_assign(mut VarDraft vd, signed decl_slot, signed var_id, NodeDraft val) → VarSnapshot {
     let string target_ty ← when vd.kir_ty ≢ "" then vd.kir_ty else val.kir_ty
     let bool wide ← vd.is_wide or val.is_wide or is_wide_ty(target_ty)
     vd.kir_ty ← target_ty
@@ -341,41 +344,39 @@ fn record_loop_var_assign(mut VarDraft vd, signed var_id, NodeDraft val) → Var
         vd.refusal_reason ← "wide variable § assigned inside loop cannot be bounded"(var_id)
     }
 
-    return VarSnapshot { kir_ty ← target_ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← vd.refusal_shape, refusal_reason ← vd.refusal_reason }
+    return VarSnapshot { decl_slot ← decl_slot, kir_ty ← target_ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← vd.refusal_shape, refusal_reason ← vd.refusal_reason }
 }
 
 fn next_var_snapshot(signed var_id, VarSnapshot cur, VarSnapshot val_snap) → VarSnapshot {
     if cur.assigned then return join_assigned_snapshots(var_id, cur, val_snap)
 
-    if cur.refusal_shape ≢ "" then return VarSnapshot { kir_ty ← cur.kir_ty, is_wide ← cur.is_wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← cur.refusal_shape, refusal_reason ← cur.refusal_reason }
+    if cur.refusal_shape ≢ "" then return VarSnapshot { decl_slot ← cur.decl_slot, kir_ty ← cur.kir_ty, is_wide ← cur.is_wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← cur.refusal_shape, refusal_reason ← cur.refusal_reason }
 
     return val_snap
 }
 
-fn record_var_assign(mut Analyzer ctx, signed var_id, NodeDraft val, bool in_loop) → VarSnapshot {
-    let signed idx ← ensure_var_idx(mut ctx, var_id, val.kir_ty, val.is_wide)
+fn record_var_assign(mut Analyzer ctx, signed decl_slot, signed var_id, NodeDraft val, bool in_loop) → VarSnapshot {
+    if in_loop then return record_loop_var_assign(mut ctx.vars[decl_slot], decl_slot, var_id, val)
 
-    if in_loop then return record_loop_var_assign(mut ctx.vars[idx], var_id, val)
-
-    let string target_ty ← when ctx.vars[idx].kir_ty ≢ "" then ctx.vars[idx].kir_ty else val.kir_ty
+    let string target_ty ← when ctx.vars[decl_slot].kir_ty ≢ "" then ctx.vars[decl_slot].kir_ty else val.kir_ty
     let bool wide ← is_wide_ty(target_ty) or val.is_wide
 
-    if ctx.vars[idx].kir_ty ≡ "" {
-        ctx.vars[idx].kir_ty ← target_ty
-        ctx.vars[idx].is_wide ← wide
+    if ctx.vars[decl_slot].kir_ty ≡ "" {
+        ctx.vars[decl_slot].kir_ty ← target_ty
+        ctx.vars[decl_slot].is_wide ← wide
     }
 
-    if val.kir_ty ≢ target_ty then return set_var_mismatch(mut ctx.vars[idx], var_id, target_ty, val.kir_ty, wide)
+    if val.kir_ty ≢ target_ty then return set_var_mismatch(mut ctx.vars[decl_slot], decl_slot, var_id, target_ty, val.kir_ty, wide)
 
-    let VarSnapshot cur ← VarSnapshot { kir_ty ← ctx.vars[idx].kir_ty, is_wide ← ctx.vars[idx].is_wide, assigned ← ctx.vars[idx].assigned, proved ← ctx.vars[idx].proved, lo ← ctx.vars[idx].lo, hi ← ctx.vars[idx].hi, refusal_shape ← ctx.vars[idx].refusal_shape, refusal_reason ← ctx.vars[idx].refusal_reason }
-    let VarSnapshot val_snap ← snapshot_from_node(val)
+    let VarSnapshot cur ← VarSnapshot { decl_slot ← decl_slot, kir_ty ← ctx.vars[decl_slot].kir_ty, is_wide ← ctx.vars[decl_slot].is_wide, assigned ← ctx.vars[decl_slot].assigned, proved ← ctx.vars[decl_slot].proved, lo ← ctx.vars[decl_slot].lo, hi ← ctx.vars[decl_slot].hi, refusal_shape ← ctx.vars[decl_slot].refusal_shape, refusal_reason ← ctx.vars[decl_slot].refusal_reason }
+    let VarSnapshot val_snap ← snapshot_from_node(decl_slot, val)
     let VarSnapshot next ← next_var_snapshot(var_id, cur, val_snap)
-    ctx.vars[idx].assigned ← next.assigned
-    ctx.vars[idx].proved ← next.proved
-    ctx.vars[idx].lo ← next.lo
-    ctx.vars[idx].hi ← next.hi
-    ctx.vars[idx].refusal_shape ← next.refusal_shape
-    ctx.vars[idx].refusal_reason ← next.refusal_reason
+    ctx.vars[decl_slot].assigned ← next.assigned
+    ctx.vars[decl_slot].proved ← next.proved
+    ctx.vars[decl_slot].lo ← next.lo
+    ctx.vars[decl_slot].hi ← next.hi
+    ctx.vars[decl_slot].refusal_shape ← next.refusal_shape
+    ctx.vars[decl_slot].refusal_reason ← next.refusal_reason
 
     if cur.refusal_shape ≢ "" then return next
 
@@ -448,10 +449,11 @@ fn unproved_var_node(VarSnapshot snap, string default_shape, string default_reas
     return make_refused_node(snap.kir_ty, shape, reason)
 }
 
-fn eval_var_expr(body.Node node, map<signed, VarSnapshot> env) → NodeDraft {
+fn eval_var_expr(mut Analyzer ctx, signed id, body.Node node, map<signed, VarSnapshot> env) → NodeDraft {
     if ¬ env.has(node.var) then return make_refused_node("", "unproved-range", "undeclared variable §"(node.var))
 
     let VarSnapshot snap ← env[node.var]
+    ctx.node_var_slot[id] ← snap.decl_slot
 
     if ¬ snap.assigned {
         let string shape ← when snap.is_wide then "unassigned-wide-var" else "unproved-range"
@@ -811,7 +813,7 @@ fn eval_expr(mut Analyzer ctx, signed id, map<signed, VarSnapshot> env) → Node
     switch node.kind {
         case "GroupId", "ThreadId", "GroupSize" then d ← eval_launch_builtin(node, ctx.launch)
         case "Const" then d ← eval_const(node)
-        case "Var" then d ← eval_var_expr(node, env)
+        case "Var" then d ← eval_var_expr(mut ctx, id, node, env)
         case "Convert" then d ← eval_convert(mut ctx, node, env)
         case "Unary" then d ← eval_unary(mut ctx, node, env)
         case "Arith" then d ← eval_arith(mut ctx, node, env)
@@ -857,54 +859,58 @@ fn invalidate_loop_vars(Analyzer ctx, signed block_id, mut map<signed, VarSnapsh
         let VarSnapshot snap ← env[var_id]
         let string shape ← when snap.is_wide then "unproved-range" else snap.refusal_shape
         let string reason ← when snap.is_wide then "wide variable § assigned inside loop cannot be bounded"(var_id) else snap.refusal_reason
-        env.put(var_id, VarSnapshot { kir_ty ← snap.kir_ty, is_wide ← snap.is_wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← shape, refusal_reason ← reason })
+        env.put(var_id, VarSnapshot { decl_slot ← snap.decl_slot, kir_ty ← snap.kir_ty, is_wide ← snap.is_wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← shape, refusal_reason ← reason })
     }
 }
 
-fn append_var_def(mut Analyzer ctx, signed var_id, signed expr_id) → void {
-    if ctx.var_expr_defs.has(var_id) {
-        mut list<signed> next ← copy ctx.var_expr_defs[var_id]
+fn append_var_def(mut Analyzer ctx, signed decl_slot, signed expr_id) → void {
+    if ctx.var_expr_defs.has(decl_slot) {
+        mut list<signed> next ← copy ctx.var_expr_defs[decl_slot]
         next.append(expr_id)
-        ctx.var_expr_defs.put(var_id, next)
+        ctx.var_expr_defs.put(decl_slot, next)
         return
     }
 
-    ctx.var_expr_defs.put(var_id, [expr_id])
+    ctx.var_expr_defs.put(decl_slot, [expr_id])
 }
 
-fn analyze_var_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+fn analyze_var_stmt(mut Analyzer ctx, signed stmt_id, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
     let string kir_ty ← when stmt.type_kind ∈ ["Scalar", "Vector"] then stmt.ty else ""
     let bool wide ← is_wide_ty(kir_ty)
-    let signed idx ← ensure_var_idx(mut ctx, stmt.var, kir_ty, wide)
+    let signed idx ← alloc_var_slot(mut ctx, stmt.var, kir_ty, wide)
+    ctx.node_var_slot[stmt_id] ← idx
 
     if stmt.type_kind ≡ "Vector" and wide {
         ctx.vars[idx].refusal_shape ← "unsupported-wide-op"
         ctx.vars[idx].refusal_reason ← "wide vector variable § is unsupported on WGSL"(stmt.var)
     }
 
-    let VarSnapshot snap ← VarSnapshot { kir_ty ← kir_ty, is_wide ← wide, assigned ← false, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[idx].refusal_shape, refusal_reason ← ctx.vars[idx].refusal_reason }
+    let VarSnapshot snap ← VarSnapshot { decl_slot ← idx, kir_ty ← kir_ty, is_wide ← wide, assigned ← false, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[idx].refusal_shape, refusal_reason ← ctx.vars[idx].refusal_reason }
     env.put(stmt.var, snap)
 }
 
-fn analyze_let_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+fn analyze_let_stmt(mut Analyzer ctx, signed stmt_id, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
     let signed expr_id ← stmt.children[0]
     let NodeDraft val ← eval_expr(mut ctx, expr_id, env)
-    append_var_def(mut ctx, stmt.var, expr_id)
-    let signed idx ← ensure_var_idx(mut ctx, stmt.var, val.kir_ty, val.is_wide)
+    let signed idx ← alloc_var_slot(mut ctx, stmt.var, val.kir_ty, val.is_wide)
+    ctx.node_var_slot[stmt_id] ← idx
+    append_var_def(mut ctx, idx, expr_id)
     ctx.vars[idx].assigned ← true
     ctx.vars[idx].proved ← val.proved
     ctx.vars[idx].lo ← val.lo
     ctx.vars[idx].hi ← val.hi
     ctx.vars[idx].refusal_shape ← val.refusal_shape
     ctx.vars[idx].refusal_reason ← val.refusal_reason
-    env.put(stmt.var, snapshot_from_node(val))
+    env.put(stmt.var, snapshot_from_node(idx, val))
 }
 
-fn analyze_assign_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env, bool in_loop) → void {
+fn analyze_assign_stmt(mut Analyzer ctx, signed stmt_id, body.Node stmt, mut map<signed, VarSnapshot> env, bool in_loop) → void {
     let signed expr_id ← stmt.children[0]
     let NodeDraft val ← eval_expr(mut ctx, expr_id, env)
-    append_var_def(mut ctx, stmt.var, expr_id)
-    let VarSnapshot snap ← record_var_assign(mut ctx, stmt.var, val, in_loop)
+    let signed idx ← when env.has(stmt.var) then env[stmt.var].decl_slot else alloc_var_slot(mut ctx, stmt.var, val.kir_ty, val.is_wide)
+    ctx.node_var_slot[stmt_id] ← idx
+    append_var_def(mut ctx, idx, expr_id)
+    let VarSnapshot snap ← record_var_assign(mut ctx, idx, stmt.var, val, in_loop)
     env.put(stmt.var, snap)
 }
 
@@ -948,12 +954,13 @@ fn analyze_if_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot
     return false
 }
 
-fn analyze_for_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+fn analyze_for_stmt(mut Analyzer ctx, signed stmt_id, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
     let NodeDraft from_b ← eval_expr(mut ctx, stmt.children[0], env)
     let NodeDraft to_b ← eval_expr(mut ctx, stmt.children[1], env)
     let bool wide ← from_b.is_wide or to_b.is_wide
     let string kir_ty ← when from_b.kir_ty ≢ "" then from_b.kir_ty else to_b.kir_ty
-    let signed idx ← ensure_var_idx(mut ctx, stmt.var, kir_ty, wide)
+    let signed idx ← alloc_var_slot(mut ctx, stmt.var, kir_ty, wide)
+    ctx.node_var_slot[stmt_id] ← idx
     ctx.vars[idx].assigned ← true
     ctx.vars[idx].proved ← false
 
@@ -963,7 +970,7 @@ fn analyze_for_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapsho
     }
 
     mut map<signed, VarSnapshot> loop_env ← clone_env(env)
-    loop_env.put(stmt.var, VarSnapshot { kir_ty ← kir_ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[idx].refusal_shape, refusal_reason ← ctx.vars[idx].refusal_reason })
+    loop_env.put(stmt.var, VarSnapshot { decl_slot ← idx, kir_ty ← kir_ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[idx].refusal_shape, refusal_reason ← ctx.vars[idx].refusal_reason })
     invalidate_loop_vars(ctx, stmt.children[2], mut loop_env)
     invalidate_loop_vars(ctx, stmt.children[2], mut env)
     let _ ? ← analyze_block(mut ctx, stmt.children[2], mut loop_env, true)
@@ -976,15 +983,16 @@ fn analyze_loop_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapsh
     let _ ? ← analyze_block(mut ctx, stmt.children[0], mut loop_env, true)
 }
 
-fn analyze_fold_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+fn analyze_fold_stmt(mut Analyzer ctx, signed stmt_id, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
     let body.FoldMeta fm ← ctx.decoded.folds[stmt.meta]
-    let signed idx_var ← ensure_var_idx(mut ctx, fm.domain_index, "U32", false)
+    let signed idx_var ← alloc_var_slot(mut ctx, fm.domain_index, "U32", false)
     ctx.vars[idx_var].assigned ← true
     mut map<signed, VarSnapshot> dom_env ← clone_env(env)
-    dom_env.put(fm.domain_index, VarSnapshot { kir_ty ← "U32", is_wide ← false, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "", refusal_reason ← "" })
+    dom_env.put(fm.domain_index, VarSnapshot { decl_slot ← idx_var, kir_ty ← "U32", is_wide ← false, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "", refusal_reason ← "" })
     let _ ? ← eval_expr(mut ctx, stmt.children[0], dom_env)
     let bool wide ← is_wide_ty(fm.ty)
-    let signed res_var ← ensure_var_idx(mut ctx, fm.result, fm.ty, wide)
+    let signed res_var ← alloc_var_slot(mut ctx, fm.result, fm.ty, wide)
+    ctx.node_var_slot[stmt_id] ← res_var
     ctx.vars[res_var].assigned ← true
 
     if wide {
@@ -992,20 +1000,20 @@ fn analyze_fold_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapsh
         ctx.vars[res_var].refusal_reason ← "wide Fold result variable § has unproved range"(fm.result)
     }
 
-    env.put(fm.result, VarSnapshot { kir_ty ← fm.ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[res_var].refusal_shape, refusal_reason ← ctx.vars[res_var].refusal_reason })
+    env.put(fm.result, VarSnapshot { decl_slot ← res_var, kir_ty ← fm.ty, is_wide ← wide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[res_var].refusal_shape, refusal_reason ← ctx.vars[res_var].refusal_reason })
 }
 
 fn analyze_scan_stmt(mut Analyzer ctx, body.Node stmt, map<signed, VarSnapshot> env) → void {
     let body.ScanMeta sm ← ctx.decoded.scans[stmt.meta]
-    let signed idx_var ← ensure_var_idx(mut ctx, sm.domain_index, "U32", false)
+    let signed idx_var ← alloc_var_slot(mut ctx, sm.domain_index, "U32", false)
     ctx.vars[idx_var].assigned ← true
     mut map<signed, VarSnapshot> dom_env ← clone_env(env)
-    dom_env.put(sm.domain_index, VarSnapshot { kir_ty ← "U32", is_wide ← false, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "", refusal_reason ← "" })
+    dom_env.put(sm.domain_index, VarSnapshot { decl_slot ← idx_var, kir_ty ← "U32", is_wide ← false, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← "", refusal_reason ← "" })
     let _ ? ← eval_expr(mut ctx, stmt.children[0], dom_env)
     eval_place(mut ctx, stmt.children[1], dom_env)
 }
 
-fn analyze_atomic_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
+fn analyze_atomic_stmt(mut Analyzer ctx, signed stmt_id, body.Node stmt, mut map<signed, VarSnapshot> env) → void {
     for from stmt.children let child {
         if ctx.decoded.nodes[child].role ≡ "place" {
             eval_place(mut ctx, child, env)
@@ -1018,7 +1026,8 @@ fn analyze_atomic_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnap
     let body.AtomicMeta am ← ctx.decoded.atomics[stmt.meta]
 
     if am.has_result {
-        let signed res_var ← ensure_var_idx(mut ctx, am.result, "", false)
+        let signed res_var ← alloc_var_slot(mut ctx, am.result, "", false)
+        ctx.node_var_slot[stmt_id] ← res_var
         ctx.vars[res_var].assigned ← true
         ctx.vars[res_var].proved ← false
         ctx.vars[res_var].lo ← 0
@@ -1031,7 +1040,7 @@ fn analyze_atomic_stmt(mut Analyzer ctx, body.Node stmt, mut map<signed, VarSnap
             ctx.vars[res_var].refusal_reason ← "wide Atomic result variable § has unproved range"(am.result)
         }
 
-        env.put(am.result, VarSnapshot { kir_ty ← rty, is_wide ← rwide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[res_var].refusal_shape, refusal_reason ← ctx.vars[res_var].refusal_reason })
+        env.put(am.result, VarSnapshot { decl_slot ← res_var, kir_ty ← rty, is_wide ← rwide, assigned ← true, proved ← false, lo ← 0, hi ← 0, refusal_shape ← ctx.vars[res_var].refusal_shape, refusal_reason ← ctx.vars[res_var].refusal_reason })
     }
 }
 
@@ -1047,15 +1056,15 @@ fn analyze_stmt(mut Analyzer ctx, signed stmt_id, mut map<signed, VarSnapshot> e
     let body.Node stmt ← ctx.decoded.nodes[stmt_id]
 
     switch stmt.kind {
-        case "Var" then analyze_var_stmt(mut ctx, stmt, mut env)
-        case "Let" then analyze_let_stmt(mut ctx, stmt, mut env)
-        case "Assign" then analyze_assign_stmt(mut ctx, stmt, mut env, in_loop)
+        case "Var" then analyze_var_stmt(mut ctx, stmt_id, stmt, mut env)
+        case "Let" then analyze_let_stmt(mut ctx, stmt_id, stmt, mut env)
+        case "Assign" then analyze_assign_stmt(mut ctx, stmt_id, stmt, mut env, in_loop)
         case "If" then return analyze_if_stmt(mut ctx, stmt, mut env, in_loop)
-        case "For" then analyze_for_stmt(mut ctx, stmt, mut env)
+        case "For" then analyze_for_stmt(mut ctx, stmt_id, stmt, mut env)
         case "Loop" then analyze_loop_stmt(mut ctx, stmt, mut env)
-        case "Fold" then analyze_fold_stmt(mut ctx, stmt, mut env)
+        case "Fold" then analyze_fold_stmt(mut ctx, stmt_id, stmt, mut env)
         case "Scan" then analyze_scan_stmt(mut ctx, stmt, env)
-        case "Atomic" then analyze_atomic_stmt(mut ctx, stmt, mut env)
+        case "Atomic" then analyze_atomic_stmt(mut ctx, stmt_id, stmt, mut env)
         case "Return", "Break", "Fault" {
             analyze_other_stmt(mut ctx, stmt, env)
             return true
@@ -1087,21 +1096,21 @@ fn analyze_block(mut Analyzer ctx, signed block_id, mut map<signed, VarSnapshot>
     return terminated
 }
 
-fn mark_var_eligible(mut Analyzer ctx, signed var_id, mut set<signed> seen_vars) → void {
-    if seen_vars.has(var_id) then return
-
-    seen_vars.add(var_id)
-    let signed idx ← ctx.var_index.get(var_id) ⁇ (-1)
-
-    if idx ≽ 0 {
-        ctx.vars[idx].eligible_use ← true
+fn mark_var_eligible(mut Analyzer ctx, signed decl_slot, mut set<signed> seen_slots) → void {
+    if decl_slot ≺ 0 or decl_slot ≽ ctx.vars.length() {
+        return
     }
 
-    if ctx.var_expr_defs.has(var_id) {
-        let list<signed> defs ← ctx.var_expr_defs[var_id]
+    if seen_slots.has(decl_slot) then return
+
+    seen_slots.add(decl_slot)
+    ctx.vars[decl_slot].eligible_use ← true
+
+    if ctx.var_expr_defs.has(decl_slot) {
+        let list<signed> defs ← ctx.var_expr_defs[decl_slot]
 
         for from defs let def_id {
-            mark_eligible(mut ctx, def_id, mut seen_vars)
+            mark_eligible(mut ctx, def_id, mut seen_slots)
         }
     }
 }
@@ -1140,7 +1149,8 @@ fn mark_eligible(mut Analyzer ctx, signed id, mut set<signed> seen_vars) → voi
         case "GroupId", "ThreadId", "GroupSize", "Const" then ctx.nodes[id].eligible_use ← true
         case "Var" {
             ctx.nodes[id].eligible_use ← true
-            mark_var_eligible(mut ctx, node.var, mut seen_vars)
+            let signed slot ← ctx.node_var_slot[id]
+            mark_var_eligible(mut ctx, slot, mut seen_vars)
         }
         case "Convert" {
             ctx.nodes[id].eligible_use ← true
@@ -1179,21 +1189,21 @@ fn flag_var_escaped(mut VarDraft vd, string reason) → void {
     }
 }
 
-fn mark_var_escaped(mut Analyzer ctx, signed var_id, string reason, mut set<signed> seen_nodes, mut set<signed> seen_vars) → void {
-    if seen_vars.has(var_id) then return
-
-    seen_vars.add(var_id)
-    let signed idx ← ctx.var_index.get(var_id) ⁇ (-1)
-
-    if idx ≽ 0 {
-        flag_var_escaped(mut ctx.vars[idx], reason)
+fn mark_var_escaped(mut Analyzer ctx, signed decl_slot, string reason, mut set<signed> seen_nodes, mut set<signed> seen_slots) → void {
+    if decl_slot ≺ 0 or decl_slot ≽ ctx.vars.length() {
+        return
     }
 
-    if ctx.var_expr_defs.has(var_id) {
-        let list<signed> defs ← ctx.var_expr_defs[var_id]
+    if seen_slots.has(decl_slot) then return
+
+    seen_slots.add(decl_slot)
+    flag_var_escaped(mut ctx.vars[decl_slot], reason)
+
+    if ctx.var_expr_defs.has(decl_slot) {
+        let list<signed> defs ← ctx.var_expr_defs[decl_slot]
 
         for from defs let def_id {
-            mark_escaped(mut ctx, def_id, reason, mut seen_nodes, mut seen_vars)
+            mark_escaped(mut ctx, def_id, reason, mut seen_nodes, mut seen_slots)
         }
     }
 }
@@ -1215,7 +1225,8 @@ fn mark_escaped(mut Analyzer ctx, signed id, string reason, mut set<signed> seen
     flag_node_escaped(mut ctx.nodes[id], reason)
 
     if node.kind ≡ "Var" {
-        mark_var_escaped(mut ctx, node.var, reason, mut seen_nodes, mut seen_vars)
+        let signed slot ← ctx.node_var_slot[id]
+        mark_var_escaped(mut ctx, slot, reason, mut seen_nodes, mut seen_vars)
         return
     }
 
@@ -1441,21 +1452,23 @@ fn finalize_report(mut Analyzer ctx) → BoundsReport {
 
     let [node_ok, node_shape, node_reason] ← first_node_failure(frozen_nodes)
 
-    if ¬ node_ok then return BoundsReport { nodes ← frozen_nodes, vars ← frozen_vars, var_index ← ctx.var_index, ok ← false, refusal_shape ← node_shape, refusal_reason ← node_reason }
+    if ¬ node_ok then return BoundsReport { nodes ← frozen_nodes, vars ← frozen_vars, var_index ← ctx.var_index, node_var_slot ← ctx.node_var_slot, ok ← false, refusal_shape ← node_shape, refusal_reason ← node_reason }
 
     let [var_ok, var_shape, var_reason] ← first_var_failure(frozen_vars)
-    return BoundsReport { nodes ← frozen_nodes, vars ← frozen_vars, var_index ← ctx.var_index, ok ← var_ok, refusal_shape ← var_shape, refusal_reason ← var_reason }
+    return BoundsReport { nodes ← frozen_nodes, vars ← frozen_vars, var_index ← ctx.var_index, node_var_slot ← ctx.node_var_slot, ok ← var_ok, refusal_shape ← var_shape, refusal_reason ← var_reason }
 }
 
 @ public
 fn analyze_body(body.Body decoded, kir_admit.AdmittedLaunch launch) → BoundsReport {
     mut list<NodeDraft> node_drafts ← []
+    mut list<signed> slot_map ← []
 
     for range 0 ‥ decoded.nodes.length() {
         node_drafts.append(empty_node_draft())
+        slot_map.append(-1)
     }
 
-    mut Analyzer ctx ← Analyzer { decoded ← decoded, launch ← launch, nodes ← node_drafts, vars ← [], var_index ← empty, var_expr_defs ← empty }
+    mut Analyzer ctx ← Analyzer { decoded ← decoded, launch ← launch, nodes ← node_drafts, vars ← [], var_index ← empty, node_var_slot ← slot_map, var_expr_defs ← empty }
 
     if decoded.roots.length() ≻ 0 {
         mut map<signed, VarSnapshot> env ← empty
@@ -1491,6 +1504,42 @@ fn node_narrowed_type(BoundsReport report, signed node_id) → string ∪ none {
     if ty ≡ "" then return null
 
     return ty
+}
+
+@ public
+fn node_var_slot(BoundsReport report, signed node_id) → signed {
+    if node_id ≺ 0 or node_id ≽ report.node_var_slot.length() {
+        return -1
+    }
+
+    return report.node_var_slot[node_id]
+}
+
+@ public
+fn slot_var_bound(BoundsReport report, signed slot) → VarBound ∪ none {
+    if slot ≺ 0 or slot ≽ report.vars.length() {
+        return null
+    }
+
+    return report.vars[slot]
+}
+
+@ public
+fn node_var_bound(BoundsReport report, signed node_id) → VarBound ∪ none {
+    return slot_var_bound(report, node_var_slot(report, node_id))
+}
+
+@ public
+fn node_var_narrowed_type(BoundsReport report, signed node_id) → string ∪ none {
+    let VarBound ∪ none vb_opt ← node_var_bound(report, node_id)
+
+    if vb_opt ⊨ none then return null
+
+    let VarBound vb ↤ vb_opt
+
+    if vb.narrowed_ty ≡ "" then return null
+
+    return vb.narrowed_ty
 }
 
 @ public
@@ -1585,6 +1634,14 @@ fn add_int(mut BodyBuilder b, string ty, string text) → signed {
     mut body.NodeDraft d ← body.new_draft("Const", "expr")
     d.op ← "Int"
     d.ty ← ty
+    d.text ← text
+    return push_node(mut b, body.freeze_node(d))
+}
+
+fn add_bool(mut BodyBuilder b, string text) → signed {
+    mut body.NodeDraft d ← body.new_draft("Const", "expr")
+    d.op ← "Bool"
+    d.ty ← "Bool"
     d.text ← text
     return push_node(mut b, body.freeze_node(d))
 }
@@ -2086,6 +2143,11 @@ test "handles mutable var reassignment, If branch joins, early Return, and loop 
     assert (var_narrowed_type(r_join, 1) ⁇ "") ≡ "i32"
     assert r_join.vars[r_join.var_index[1]].lo ≡ 10
     assert r_join.vars[r_join.var_index[1]].hi ≡ 25
+    let signed join_slot ← node_var_slot(r_join, decl)
+    assert join_slot ≽ 0
+    assert node_var_slot(r_join, a10) ≡ join_slot
+    assert node_var_slot(r_join, a25) ≡ join_slot
+    assert node_var_slot(r_join, vr_j) ≡ join_slot
 
     mut BodyBuilder b_ret ← new_builder()
     let signed decl_r ← add_var_decl(mut b_ret, 1, "I64")
@@ -2517,4 +2579,149 @@ test "still refuses unproved or overflowing narrow 32-bit expressions when widen
     assert ¬ r_neg64.ok
     assert r_neg64.refusal_shape ≡ "unproved-range"
     assert r_neg64.nodes[neg_n].refusal_shape ≡ ""
+}
+
+test "isolates sibling If/Else declarations reusing the same var_id across disjoint types" {
+    # Order 1: F32 in then, U64 in else (exact #5201 reproducer)
+    mut BodyBuilder b1 ← new_builder()
+    let signed cond1 ← add_bool(mut b1, "true")
+    let signed zf1 ← add_f32(mut b1, "0")
+    let signed then_let1 ← add_let(mut b1, 5, zf1)
+    let signed tid1_idx ← add_axis(mut b1, "ThreadId", "X")
+    let signed then_vr1 ← add_var_ref(mut b1, 5)
+    let signed then_st1 ← add_store(mut b1, "b1", tid1_idx, then_vr1)
+    let signed then_blk1 ← add_block(mut b1, [then_let1, then_st1])
+    let signed tid1_w ← add_axis(mut b1, "ThreadId", "X")
+    let signed u64_1 ← add_convert(mut b1, "U64", tid1_w, "Plain", false)
+    let signed else_let1 ← add_let(mut b1, 5, u64_1)
+    let signed else_vr1 ← add_var_ref(mut b1, 5)
+    let signed zf1_e ← add_f32(mut b1, "0")
+    let signed else_st1 ← add_store(mut b1, "b1", else_vr1, zf1_e)
+    let signed else_blk1 ← add_block(mut b1, [else_let1, else_st1])
+    let signed if1 ← add_if(mut b1, cond1, then_blk1, else_blk1)
+    let signed ret1 ← add_return(mut b1)
+    let BoundsReport r1 ← analyze_builder(mut b1, [if1, ret1], make_launch(1, 64))
+    assert_no_node_refusals(r1)
+    let signed s1_then ← node_var_slot(r1, then_let1)
+    let signed s1_else ← node_var_slot(r1, else_let1)
+    assert s1_then ≽ 0 and s1_else ≽ 0 and s1_then ≢ s1_else
+    assert node_var_slot(r1, then_vr1) ≡ s1_then
+    assert node_var_slot(r1, else_vr1) ≡ s1_else
+    assert node_var_narrowed_type(r1, then_let1) ≡ null
+    assert node_var_narrowed_type(r1, then_vr1) ≡ null
+    assert (node_var_narrowed_type(r1, else_let1) ⁇ "") ≡ "u32"
+    assert (node_var_narrowed_type(r1, else_vr1) ⁇ "") ≡ "u32"
+    assert ¬ r1.vars[s1_then].is_wide
+    assert ¬ r1.vars[s1_then].escaped_use
+    assert r1.vars[s1_else].is_wide
+    assert r1.vars[s1_else].eligible_use
+    assert ¬ r1.vars[s1_else].escaped_use
+
+    # Order 2: U64 in then, F32 in else
+    mut BodyBuilder b2 ← new_builder()
+    let signed cond2 ← add_bool(mut b2, "true")
+    let signed tid2_w ← add_axis(mut b2, "ThreadId", "X")
+    let signed u64_2 ← add_convert(mut b2, "U64", tid2_w, "Plain", false)
+    let signed then_let2 ← add_let(mut b2, 5, u64_2)
+    let signed then_vr2 ← add_var_ref(mut b2, 5)
+    let signed zf2_t ← add_f32(mut b2, "0")
+    let signed then_st2 ← add_store(mut b2, "b1", then_vr2, zf2_t)
+    let signed then_blk2 ← add_block(mut b2, [then_let2, then_st2])
+    let signed zf2_e ← add_f32(mut b2, "0")
+    let signed else_let2 ← add_let(mut b2, 5, zf2_e)
+    let signed tid2_idx ← add_axis(mut b2, "ThreadId", "X")
+    let signed else_vr2 ← add_var_ref(mut b2, 5)
+    let signed else_st2 ← add_store(mut b2, "b1", tid2_idx, else_vr2)
+    let signed else_blk2 ← add_block(mut b2, [else_let2, else_st2])
+    let signed if2 ← add_if(mut b2, cond2, then_blk2, else_blk2)
+    let signed ret2 ← add_return(mut b2)
+    let BoundsReport r2 ← analyze_builder(mut b2, [if2, ret2], make_launch(1, 64))
+    assert_no_node_refusals(r2)
+    assert node_var_slot(r2, then_let2) ≢ node_var_slot(r2, else_let2)
+    assert (node_var_narrowed_type(r2, then_let2) ⁇ "") ≡ "u32"
+    assert node_var_narrowed_type(r2, else_let2) ≡ null
+
+    # Wide-vs-wide: U64 in then, I64 in else
+    mut BodyBuilder b3 ← new_builder()
+    let signed cond3 ← add_bool(mut b3, "true")
+    let signed tid3_u ← add_axis(mut b3, "ThreadId", "X")
+    let signed u64_3 ← add_convert(mut b3, "U64", tid3_u, "Plain", false)
+    let signed then_let3 ← add_let(mut b3, 5, u64_3)
+    let signed then_vr3 ← add_var_ref(mut b3, 5)
+    let signed zf3_t ← add_f32(mut b3, "0")
+    let signed then_st3 ← add_store(mut b3, "b1", then_vr3, zf3_t)
+    let signed then_blk3 ← add_block(mut b3, [then_let3, then_st3])
+    let signed tid3_i ← add_axis(mut b3, "ThreadId", "X")
+    let signed i64_3 ← add_convert(mut b3, "I64", tid3_i, "Plain", false)
+    let signed else_let3 ← add_let(mut b3, 5, i64_3)
+    let signed else_vr3 ← add_var_ref(mut b3, 5)
+    let signed zf3_e ← add_f32(mut b3, "0")
+    let signed else_st3 ← add_store(mut b3, "b1", else_vr3, zf3_e)
+    let signed else_blk3 ← add_block(mut b3, [else_let3, else_st3])
+    let signed if3 ← add_if(mut b3, cond3, then_blk3, else_blk3)
+    let signed ret3 ← add_return(mut b3)
+    let BoundsReport r3 ← analyze_builder(mut b3, [if3, ret3], make_launch(1, 64))
+    assert_no_node_refusals(r3)
+    assert node_var_slot(r3, then_let3) ≢ node_var_slot(r3, else_let3)
+    assert (node_var_narrowed_type(r3, then_vr3) ⁇ "") ≡ "u32"
+    assert (node_var_narrowed_type(r3, else_vr3) ⁇ "") ≡ "i32"
+
+    # Mutable Var(5, U64) in then, mutable Var(5, F32) in else
+    mut BodyBuilder b4 ← new_builder()
+    let signed cond4 ← add_bool(mut b4, "true")
+    let signed then_decl4 ← add_var_decl(mut b4, 5, "U64")
+    let signed tid4_u ← add_axis(mut b4, "ThreadId", "X")
+    let signed u64_4 ← add_convert(mut b4, "U64", tid4_u, "Plain", false)
+    let signed then_asgn4 ← add_assign(mut b4, 5, u64_4)
+    let signed then_vr4 ← add_var_ref(mut b4, 5)
+    let signed zf4_t ← add_f32(mut b4, "0")
+    let signed then_st4 ← add_store(mut b4, "b1", then_vr4, zf4_t)
+    let signed then_blk4 ← add_block(mut b4, [then_decl4, then_asgn4, then_st4])
+    let signed else_decl4 ← add_var_decl(mut b4, 5, "F32")
+    let signed zf4_e ← add_f32(mut b4, "0")
+    let signed else_asgn4 ← add_assign(mut b4, 5, zf4_e)
+    let signed tid4_idx ← add_axis(mut b4, "ThreadId", "X")
+    let signed else_vr4 ← add_var_ref(mut b4, 5)
+    let signed else_st4 ← add_store(mut b4, "b1", tid4_idx, else_vr4)
+    let signed else_blk4 ← add_block(mut b4, [else_decl4, else_asgn4, else_st4])
+    let signed if4 ← add_if(mut b4, cond4, then_blk4, else_blk4)
+    let signed ret4 ← add_return(mut b4)
+    let BoundsReport r4 ← analyze_builder(mut b4, [if4, ret4], make_launch(1, 64))
+    assert_no_node_refusals(r4)
+    let signed s4_then ← node_var_slot(r4, then_decl4)
+    let signed s4_else ← node_var_slot(r4, else_decl4)
+    assert s4_then ≢ s4_else
+    assert node_var_slot(r4, then_asgn4) ≡ s4_then
+    assert node_var_slot(r4, then_vr4) ≡ s4_then
+    assert node_var_slot(r4, else_asgn4) ≡ s4_else
+    assert node_var_slot(r4, else_vr4) ≡ s4_else
+    assert (node_var_narrowed_type(r4, then_decl4) ⁇ "") ≡ "u32"
+    assert node_var_narrowed_type(r4, else_decl4) ≡ null
+
+    # Escaping U64 var_id 5 in then + valid F32 var_id 5 in else MUST still fail
+    mut BodyBuilder b5 ← new_builder()
+    let signed cond5 ← add_bool(mut b5, "true")
+    let signed tid5_u ← add_axis(mut b5, "ThreadId", "X")
+    let signed u64_5 ← add_convert(mut b5, "U64", tid5_u, "Plain", false)
+    let signed then_let5 ← add_let(mut b5, 5, u64_5)
+    let signed tid5_idx ← add_axis(mut b5, "ThreadId", "X")
+    let signed then_vr5 ← add_var_ref(mut b5, 5)
+    let signed then_st5 ← add_store(mut b5, "b1", tid5_idx, then_vr5)
+    let signed then_blk5 ← add_block(mut b5, [then_let5, then_st5])
+    let signed zf5_e ← add_f32(mut b5, "0")
+    let signed else_let5 ← add_let(mut b5, 5, zf5_e)
+    let signed tid5_e ← add_axis(mut b5, "ThreadId", "X")
+    let signed else_vr5 ← add_var_ref(mut b5, 5)
+    let signed else_st5 ← add_store(mut b5, "b1", tid5_e, else_vr5)
+    let signed else_blk5 ← add_block(mut b5, [else_let5, else_st5])
+    let signed if5 ← add_if(mut b5, cond5, then_blk5, else_blk5)
+    let signed ret5 ← add_return(mut b5)
+    let BoundsReport r5 ← analyze_builder(mut b5, [if5, ret5], make_launch(1, 64))
+    assert ¬ r5.ok
+    assert r5.refusal_shape ≡ "escaping-wide-value"
+    let signed s5_then ← node_var_slot(r5, then_let5)
+    let signed s5_else ← node_var_slot(r5, else_let5)
+    assert s5_then ≢ s5_else
+    assert r5.vars[s5_then].escaped_use
+    assert ¬ r5.vars[s5_else].escaped_use
 }

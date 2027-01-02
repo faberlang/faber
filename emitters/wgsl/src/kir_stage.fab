@@ -106,14 +106,13 @@ fn check_node_bounds(kir_locals.BodyWriter w, body.Body decoded, kir_bounds.Boun
     if node_id ≽ report.nodes.length() then throw codegen_ref_error("invalid-node", "program `§`, stage `§`: bounds report missing § node id `§`"(w.entry.program_name, w.entry.logical_name, role_label, node_id))
 }
 
-fn var_is_wide_in_report(kir_bounds.BoundsReport report, signed var_id) → bool {
-    let signed idx ← report.var_index.get(var_id) ⁇ (-1)
+fn node_var_is_wide_in_report(kir_bounds.BoundsReport report, signed node_id) → bool {
+    let kir_bounds.VarBound ∪ none vb_opt ← kir_bounds.node_var_bound(report, node_id)
 
-    if idx ≺ 0 or idx ≽ report.vars.length() {
-        return false
-    }
+    if vb_opt ⊨ none then return false
 
-    return report.vars[idx].is_wide
+    let kir_bounds.VarBound vb ↤ vb_opt
+    return vb.is_wide
 }
 
 fn is_wide_convert_node(kir_bounds.BoundsReport report, body.Node node) → bool {
@@ -337,23 +336,23 @@ fn emit_stage_expr(StageContext ctx, kir_locals.BodyWriter w, signed node_id) �
     return dispatch_scalar_expr(ctx, w, node_id, node)
 }
 
-fn emit_stage_var_stmt(kir_bounds.BoundsReport report, mut kir_locals.BodyWriter w, body.Node stmt) → void ⇥ kir_locals.CodegenError {
-    if stmt.ty ∈ ["I64", "U64"] or var_is_wide_in_report(report, stmt.var) or kir_bounds.var_narrowed_type(report, stmt.var) ≢ null {
-        kir_index.emit_index_var_stmt(mut w, report, stmt)
+fn emit_stage_var_stmt(kir_bounds.BoundsReport report, mut kir_locals.BodyWriter w, signed stmt_id, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+    if stmt.ty ∈ ["I64", "U64"] or node_var_is_wide_in_report(report, stmt_id) or kir_bounds.node_var_narrowed_type(report, stmt_id) ≢ null {
+        kir_index.emit_index_var_stmt_at(mut w, report, stmt_id, stmt)
         return
     }
 
     kir_locals.emit_var_stmt(mut w, stmt)
 }
 
-fn emit_stage_let_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+fn emit_stage_let_stmt(StageContext ctx, mut kir_locals.BodyWriter w, signed stmt_id, body.Node stmt) → void ⇥ kir_locals.CodegenError {
     if stmt.children.length() ≢ 1 then throw codegen_stmt_error("malformed-stmt", "program `§`, stage `§`: `Let` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
 
     let signed expr_id ← stmt.children[0]
     check_node_bounds(w, ctx.decoded, ctx.report, expr_id, "expression")
 
-    if ctx.report.nodes[expr_id].is_wide or var_is_wide_in_report(ctx.report, stmt.var) or is_wide_convert_node(ctx.report, ctx.decoded.nodes[expr_id]) {
-        kir_index.emit_index_let_stmt(mut w, ctx.decoded, ctx.report, stmt)
+    if ctx.report.nodes[expr_id].is_wide or node_var_is_wide_in_report(ctx.report, stmt_id) or is_wide_convert_node(ctx.report, ctx.decoded.nodes[expr_id]) {
+        kir_index.emit_index_let_stmt_at(mut w, ctx.decoded, ctx.report, stmt_id, stmt)
         return
     }
 
@@ -362,17 +361,17 @@ fn emit_stage_let_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.Node 
     kir_locals.emit_line(mut w, "let §: § = §;"(slot.wgsl_name, slot.wgsl_ty, rhs.code))
 }
 
-fn is_wide_assign_target(StageContext ctx, signed var_id, signed expr_id) → bool {
-    if var_is_wide_in_report(ctx.report, var_id) then return true
+fn is_wide_assign_target(StageContext ctx, signed stmt_id, signed expr_id) → bool {
+    if node_var_is_wide_in_report(ctx.report, stmt_id) then return true
 
-    if kir_bounds.var_narrowed_type(ctx.report, var_id) ≢ null then return true
+    if kir_bounds.node_var_narrowed_type(ctx.report, stmt_id) ≢ null then return true
 
     if ctx.report.nodes[expr_id].is_wide then return true
 
     return is_wide_convert_node(ctx.report, ctx.decoded.nodes[expr_id])
 }
 
-fn emit_stage_assign_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.Node stmt) → void ⇥ kir_locals.CodegenError {
+fn emit_stage_assign_stmt(StageContext ctx, mut kir_locals.BodyWriter w, signed stmt_id, body.Node stmt) → void ⇥ kir_locals.CodegenError {
     if stmt.children.length() ≢ 1 then throw codegen_stmt_error("malformed-stmt", "program `§`, stage `§`: `Assign` statement requires 1 value expression, got §"(w.entry.program_name, w.entry.logical_name, stmt.children.length()))
 
     let kir_locals.LocalSlot ∪ none found ← kir_locals.lookup_local(w, stmt.var)
@@ -386,8 +385,8 @@ fn emit_stage_assign_stmt(StageContext ctx, mut kir_locals.BodyWriter w, body.No
     let signed expr_id ← stmt.children[0]
     check_node_bounds(w, ctx.decoded, ctx.report, expr_id, "expression")
 
-    if is_wide_assign_target(ctx, stmt.var, expr_id) {
-        kir_index.emit_index_assign_stmt(mut w, ctx.decoded, ctx.report, stmt)
+    if is_wide_assign_target(ctx, stmt_id, expr_id) {
+        kir_index.emit_index_assign_stmt_at(mut w, ctx.decoded, ctx.report, stmt_id, stmt)
         return
     }
 
@@ -457,9 +456,9 @@ fn emit_stage_stmt(StageContext ctx, mut kir_locals.BodyWriter w, signed stmt_id
     let body.Node stmt ← ctx.decoded.nodes[stmt_id]
 
     switch stmt.kind {
-        case "Var" then emit_stage_var_stmt(ctx.report, mut w, stmt)
-        case "Let" then emit_stage_let_stmt(ctx, mut w, stmt)
-        case "Assign" then emit_stage_assign_stmt(ctx, mut w, stmt)
+        case "Var" then emit_stage_var_stmt(ctx.report, mut w, stmt_id, stmt)
+        case "Let" then emit_stage_let_stmt(ctx, mut w, stmt_id, stmt)
+        case "Assign" then emit_stage_assign_stmt(ctx, mut w, stmt_id, stmt)
         case "Store" then emit_stage_store_stmt(ctx, mut w, stmt)
         case "If" then emit_stage_if_stmt(ctx, mut w, stmt)
         case "Return" then kir_locals.emit_return_stmt(mut w)
@@ -969,4 +968,103 @@ test "refuses constant f32 Div by zero and Math domain errors while admitting va
         let StageOutput rt_out ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_rt_ok", "k_rt_ok", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_store_zero("b1", rt_expr))))
         validate_with_naga_if_present(rt_out.wgsl)
     }
+}
+
+fn sexp_if_true(string then_arr, string else_arr) → string {
+    return «(array (object ("If" (object ("cond" (object ("Const" (object ("Bool" (bool true)))))) ("else_block" §) ("then_block" §)))) (string "Return"))»(else_arr, then_arr)
+}
+
+fn sexp_let(signed var_id, string val_expr) → string {
+    return «(object ("Let" (object ("value" §) ("var" (number §)))))»(val_expr, var_id)
+}
+
+fn sexp_var_decl(signed var_id, string scalar_ty) → string {
+    return «(object ("Var" (object ("ty" (object ("Scalar" (string "§")))) ("var" (number §)))))»(scalar_ty, var_id)
+}
+
+fn sexp_assign(signed var_id, string val_expr) → string {
+    return «(object ("Assign" (object ("value" §) ("var" (number §)))))»(val_expr, var_id)
+}
+
+fn sexp_var_ref(signed var_id) → string {
+    return «(object ("Var" (number §)))»(var_id)
+}
+
+fn sexp_convert_tid(string target_ty) → string {
+    return «(object ("Convert" (object ("policy" (string "Plain")) ("rounding" (string "NearestEven")) ("to" (string "§")) ("value" (object ("ThreadId" (string "X")))))))»(target_ty)
+}
+
+fn sexp_store_buf(string param, string idx_expr, string val_expr) → string {
+    return «(object ("Store" (object ("align" (string "Element")) ("policy" (string "Plain")) ("target" (object ("Buffer" (object ("index" §) ("param" (string "§")))))) ("value" §) ("width" (string "W1")))))»(idx_expr, param, val_expr)
+}
+
+test "emits valid WGSL when sibling If/Else branches reuse the same var_id across disjoint types" {
+    let string params_arr ← «(array §)»(sexp_buf("b1", "ReadWrite", "F32"))
+    let string tid_x ← «(object ("ThreadId" (string "X")))»
+    let string zero_f32 ← sexp_const_f32("0")
+    let string f32_branch ← «(array § §)»(sexp_let(5, zero_f32), sexp_store_buf("b1", tid_x, sexp_var_ref(5)))
+    let string u64_branch ← «(array § §)»(sexp_let(5, sexp_convert_tid("U64")), sexp_store_buf("b1", sexp_var_ref(5), zero_f32))
+    let string i64_branch ← «(array § §)»(sexp_let(5, sexp_convert_tid("I64")), sexp_store_buf("b1", sexp_var_ref(5), zero_f32))
+
+    # F32 in then, U64 in else (exact #5201 reproducer)
+    let StageOutput out_fu ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_sib_fu", "k_sib_fu", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_if_true(f32_branch, u64_branch))))
+    assert out_fu.wgsl.contains("let v_5: f32 = ")
+    assert out_fu.wgsl.contains("let v_5: u32 = lid.x;")
+    assert out_fu.wgsl.contains("b1[lid.x] = v_5;")
+    assert out_fu.wgsl.contains("b1[v_5] = bitcast<f32>(0x00000000u);")
+    assert_no_64bit_tokens(out_fu.wgsl)
+    validate_with_naga_if_present(out_fu.wgsl)
+
+    # U64 in then, F32 in else
+    let StageOutput out_uf ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_sib_uf", "k_sib_uf", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_if_true(u64_branch, f32_branch))))
+    assert out_uf.wgsl.contains("let v_5: u32 = lid.x;")
+    assert out_uf.wgsl.contains("let v_5: f32 = ")
+    assert_no_64bit_tokens(out_uf.wgsl)
+    validate_with_naga_if_present(out_uf.wgsl)
+
+    # U64 in then, I64 in else
+    let StageOutput out_ui ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_sib_ui", "k_sib_ui", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_if_true(u64_branch, i64_branch))))
+    assert out_ui.wgsl.contains("let v_5: u32 = lid.x;")
+    assert out_ui.wgsl.contains("let v_5: i32 = i32(lid.x);")
+    assert_no_64bit_tokens(out_ui.wgsl)
+    validate_with_naga_if_present(out_ui.wgsl)
+
+    # Mutable Var(5, U64) in then, mutable Var(5, F32) in else
+    let string mut_u64_branch ← «(array § § §)»(sexp_var_decl(5, "U64"), sexp_assign(5, sexp_convert_tid("U64")), sexp_store_buf("b1", sexp_var_ref(5), zero_f32))
+    let string mut_f32_branch ← «(array § § §)»(sexp_var_decl(5, "F32"), sexp_assign(5, zero_f32), sexp_store_buf("b1", tid_x, sexp_var_ref(5)))
+    let StageOutput out_mut ← emit_ok(decode_and_admit_doc(wrap_synthetic_kir("p_sib_mut", "k_sib_mut", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_if_true(mut_u64_branch, mut_f32_branch))))
+    assert out_mut.wgsl.contains("var v_5: u32;")
+    assert out_mut.wgsl.contains("var v_5: f32;")
+    assert_no_64bit_tokens(out_mut.wgsl)
+    validate_with_naga_if_present(out_mut.wgsl)
+
+    # Escaping U64 var_id 5 in then + valid F32 var_id 5 in else MUST still fail
+    let string esc_u64_branch ← «(array § §)»(sexp_let(5, sexp_convert_tid("U64")), sexp_store_buf("b1", tid_x, sexp_var_ref(5)))
+    let StageError esc_err ← emit_err(decode_and_admit_doc(wrap_synthetic_kir("p_sib_esc", "k_sib_esc", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, sexp_if_true(esc_u64_branch, f32_branch))))
+    assert esc_err.issue ≡ "wgsl_kir_wide_refused"
+    assert esc_err.shape ≡ "escaping-wide-value"
+
+    # Nested duplicate var_id 5 inside then when outer declares var_id 5 stays rejected by kir.check
+    let [klim, blim] ← default_limits()
+    let string dup_body ← «(array § (object ("If" (object ("cond" (object ("Const" (object ("Bool" (bool true)))))) ("else_block" (array)) ("then_block" §)))) (string "Return"))»(sexp_let(5, zero_f32), f32_branch)
+    let list<b8> dup_raw ↤ wrap_synthetic_kir("p_sib_dup", "k_sib_dup", "Bounded", [1, 1, 1], [64, 1, 1], params_arr, dup_body)
+    let list<kir.Envelope> dup_envs ← kir.decode(dup_raw, klim) ⊥ []
+    assert dup_envs.length() ≡ 1
+    let program.Program dup_prog ← program.decode_program(dup_envs[0].tree, dup_envs[0].program, "wgsl") ⊥ program.Program { tree ← dup_envs[0].tree, name ← "", target ← "", tier ← "", determinism ← "", extents ← [], scratch ← [], selection ← program.Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← [] }, stages ← [] }
+    mut bool rejected ← false
+
+    do {
+        let _ ? ← kir.check([kir.DecodedProgram { value ← dup_prog }], blim)
+    }
+    catch err {
+        match err {
+            case target.TargetError.InvalidReference let reason {
+                assert reason.contains("duplicate variable")
+                rejected ← true
+            }
+            case _ then panic "expected InvalidReference for duplicate variable"
+        }
+    }
+
+    assert rejected
 }
