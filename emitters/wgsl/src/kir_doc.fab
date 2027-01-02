@@ -5,14 +5,15 @@ locale = "en"
 # Bounded canonical `+++ sexp kir` document decoding and structural validation
 # for `faber-emit-wgsl`.
 
-import from "faber:kir"
-import from "faber:kir/program"
+import from "./kir_admit"
+import from "./kir_stage"
+import from "./protocol"
 import from "faber:kir/body"
+import from "faber:kir/program"
 import from "faber:kir/target"
+import from "faber:kir"
 import from "faber:sexp"
 import from "faber:json" let json_codec
-import from "./kir_admit"
-import from "./protocol"
 
 class DecodedKirEntry {
     let program.Program program
@@ -162,14 +163,23 @@ fn admit_decoded_entries(list<DecodedKirEntry> entries) → kir_admit.AdmittedSt
     }
 }
 
+fn emit_stage_checked(program.Program prog, kir_admit.AdmittedStage admitted, body.Limits body_limits) → kir_stage.StageOutput ⇥ KirDecodeError {
+    do {
+        return kir_stage.emit_admitted_stage(prog, admitted, body_limits)
+    }
+    catch err {
+        throw KirDecodeError { status ← 2, category ← err.category, issue ← err.issue, shape ← err.shape, message ← err.message }
+    }
+}
+
 @ public
 fn emit_kir_bytes(list<b8> bytes, bool as_json) → KirEmitResult {
-    let _ ? ← as_json
-
     do {
         let list<DecodedKirEntry> entries ← decode_kir_bytes(bytes)
         let kir_admit.AdmittedStage admitted ← admit_decoded_entries(entries)
-        return KirEmitResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "not_yet", "wgsl_kir_not_implemented", "kir-printer", "program `§`: KIR-to-WGSL printer is not yet implemented"(admitted.program_name)) }
+        let kir_stage.StageOutput stage_out ← emit_stage_checked(entries[0].program, admitted, default_body_limits())
+        let string out_text ← when as_json then stage_out.envelope_json else stage_out.wgsl
+        return KirEmitResult { ok ← true, status ← 0, output ← out_text, refusal_json ← "" }
     }
     catch err {
         return KirEmitResult { ok ← false, status ← err.status, output ← "", refusal_json ← protocol.format_refusal("refusal", err.category, err.issue, err.shape, err.message) }
@@ -177,11 +187,15 @@ fn emit_kir_bytes(list<b8> bytes, bool as_json) → KirEmitResult {
 }
 
 +++ faber test
+import from "faber:fault"
 import from "faber:fs"
 import from "faber:fs/path"
+import from "faber:json" let json_codec
 import from "faber:kir/body"
 import from "faber:kir"
+import from "faber:process"
 import from "faber:sexp"
+import from "faber:value"
 
 fn read_fixture_bytes(string name) → list<b8> {
     let string repo_rel ← path.join(["emitters", "wgsl", "tests", "fixtures", "kir", name])
@@ -209,8 +223,40 @@ fn decode_err_for(list<b8> bytes, kir.KirLimits k_lim, body.Limits b_lim) → Ki
     }
 }
 
-test "decodes real flat_copy and nondiv_transform KIR fixtures and refuses unimplemented printer" {
-    for from ["flat_copy.kir", "nondiv_transform.kir"] let fname {
+fn validate_with_naga_if_present(string wgsl_src) → void {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(["naga", "--stdin-file-path", "kir_doc_probe.wgsl"], process.CaptureOptions { stdin ← wgsl_src })
+    }
+    catch err {
+        match err {
+            case fault.IoFault.NotFound let ? then return
+            case _ then panic "unexpected naga invocation failure"
+        }
+    }
+
+    assert res ≢ null
+    let signed status ↤ (value.get(res, "status")) ⊥ -1
+    let string stderr_text ↤ (value.get(res, "stderr")) ⊥ ""
+    assert status ≡ 0
+    assert stderr_text ≡ ""
+}
+
+fn parse_json_value(string raw) → value {
+    do {
+        let json doc ← json_codec.parse(raw)
+        let value v ↤ doc
+        return v
+    }
+    catch err {
+        let _ ? ← err
+        panic "failed to parse JSON output"
+    }
+}
+
+test "decodes real flat_copy and nondiv_transform KIR fixtures and emits valid WGSL and JSON envelopes" {
+    for from ["flat_copy.kir", "nondiv_transform.kir"] with [64, 128] let fname with expected_lanes {
         let list<b8> raw ← read_fixture_bytes(fname)
         assert raw.length() ≻ 0
         let list<DecodedKirSummary> entries ← inspect_kir_bytes(raw) ⊥ []
@@ -222,19 +268,35 @@ test "decodes real flat_copy and nondiv_transform KIR fixtures and refuses unimp
         assert entry.stage_count ≡ 1
 
         let KirEmitResult plain ← emit_kir_bytes(raw, false)
-        assert ¬plain.ok
-        assert plain.status ≡ 2
-        assert plain.output.length() ≡ 0
-        assert plain.refusal_json.contains(«"category":"not_yet"»)
-        assert plain.refusal_json.contains(«"issue":"wgsl_kir_not_implemented"»)
-        assert plain.refusal_json.contains(«"shape":"kir-printer"»)
-        assert plain.refusal_json.contains("program `k0`: KIR-to-WGSL printer is not yet implemented")
+        assert plain.ok
+        assert plain.status ≡ 0
+        assert plain.refusal_json.length() ≡ 0
+        assert plain.output.contains("@group(0) @binding(0) var<storage, read> b0: array<f32>;\n")
+        assert plain.output.contains("@group(0) @binding(1) var<storage, read_write> b1: array<f32>;\n")
+        assert plain.output.contains("@compute @workgroup_size(64, 1, 1)\nfn k0(")
+        assert ¬ plain.output.contains("i64")
+        assert ¬ plain.output.contains("u64")
+        validate_with_naga_if_present(plain.output)
+
+        if fname ≡ "nondiv_transform.kir" {
+            assert plain.output.contains(">= 70u")
+            assert plain.output.contains("fma(")
+        }
 
         let KirEmitResult json_res ← emit_kir_bytes(raw, true)
-        assert ¬json_res.ok
-        assert json_res.status ≡ 2
-        assert json_res.output.length() ≡ 0
-        assert json_res.refusal_json.contains(«"issue":"wgsl_kir_not_implemented"»)
+        assert json_res.ok
+        assert json_res.status ≡ 0
+        assert json_res.refusal_json.length() ≡ 0
+        let value env ← parse_json_value(json_res.output)
+        assert (value.get(env, "schema") ↦ signed ⊥ 0) ≡ 1
+        assert (value.get(env, "target") ↦ string ⊥ "") ≡ "wgsl"
+        assert (value.get(env, "wgsl") ↦ string ⊥ "") ≡ plain.output
+        let value refl ← value.get(env, "reflection")
+        assert (value.get(refl, "entry") ↦ string ⊥ "") ≡ "k0"
+        assert (value.get(refl, "total_lanes") ↦ signed ⊥ 0) ≡ expected_lanes
+        let value disp_st ← value.get_index(value.get(value.get(refl, "dispatch"), "stages"), 0)
+        assert (value.get(disp_st, "entry") ↦ string ⊥ "") ≡ "k0"
+        assert (value.get(disp_st, "no_buffer_reads") ↦ bool ⊥ true) ≡ false
     }
 }
 
@@ -363,18 +425,18 @@ fn replace_launch(string base_doc, signed gx, signed gy, signed gz, signed wx, s
     return base_doc.replace(orig, next)
 }
 
-test "admits legal WGSL boundary launches to kir-printer boundary" {
+test "admits legal WGSL boundary launches and emits valid WGSL" {
     let string base_doc ← read_fixture_text("flat_copy.kir")
     let list<list<signed>> legal_cases ← [[1, 1, 1, 256, 1, 1], [1, 1, 1, 1, 256, 1], [1, 1, 1, 1, 1, 64], [1, 1, 1, 8, 8, 4], [65535, 65535, 65535, 1, 1, 1]]
 
     for from legal_cases let c {
         let list<b8> raw ↤ replace_launch(base_doc, c[0], c[1], c[2], c[3], c[4], c[5])
         let KirEmitResult res ← emit_kir_bytes(raw, false)
-        assert ¬res.ok
-        assert res.status ≡ 2
-        assert res.output.length() ≡ 0
-        assert res.refusal_json.contains(«"issue":"wgsl_kir_not_implemented"»)
-        assert res.refusal_json.contains(«"shape":"kir-printer"»)
+        assert res.ok
+        assert res.status ≡ 0
+        assert res.refusal_json.length() ≡ 0
+        assert res.output.contains("@compute @workgroup_size(§, §, §)"(c[3], c[4], c[5]))
+        validate_with_naga_if_present(res.output)
     }
 }
 

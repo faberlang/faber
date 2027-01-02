@@ -110,6 +110,11 @@ fn emit_kir_document(string document) → DocumentResult {
 }
 
 @ public
+fn emit_kir_json_document(string document) → DocumentResult {
+    return emit_kir_bytes(document ↦ list<b8>, true)
+}
+
+@ public
 fn emit_bytes_for_tier(list<b8> bytes, string input_tier, bool as_json) → DocumentResult {
     if input_tier ≡ "kir" then return emit_kir_bytes(bytes, as_json)
 
@@ -324,6 +329,14 @@ fn write_output_or_exit(string output_path, string output) → void {
     }
 }
 
+@ public
+fn write_output_if_ok(DocumentResult result, string output_path) → bool {
+    if ¬ result.ok then return false
+
+    write_output_or_exit(output_path, result.output)
+    return true
+}
+
 main {
     let list<string> args ← process.argv()
     mut CliOptions opts ← CliOptions {}
@@ -349,17 +362,17 @@ main {
 
     let DocumentResult result ← run_emit_options(opts)
 
-    if ¬ result.ok {
+    if ¬ write_output_if_ok(result, opts.output_path) {
         exit_with_refusal(result)
     }
-
-    write_output_or_exit(opts.output_path, result.output)
 }
 
 +++ faber test
 import from "norma:fs" let test_fs
 import from "norma:fs/path" let test_path
 import from "norma:hir/envelope" let test_envelope
+import from "norma:json" let test_json
+import from "norma:value" let test_value
 
 fn schema_doc_with_entry(string header, string items, string entry) → string {
     return «+++ toml
@@ -665,15 +678,39 @@ test "HIR --json refuses with exit 2 and empty stdout" {
     assert bytes_res.refusal_json.contains(«"issue":"wgsl_target_unsupported"»)
 }
 
-test "emit_kir_document decodes KIR fixtures and refuses HIR documents" {
+test "emit_kir_document and emit_kir_json_document emit valid WGSL and reflection envelopes and refuse HIR documents" {
     let string kir_text ← test_fs.read_file<string>(kir_fixture_path("flat_copy.kir")) ⊥ ""
     assert kir_text.length() ≻ 0
     let DocumentResult kir_res ← emit_kir_document(kir_text)
-    assert ¬kir_res.ok
-    assert kir_res.status ≡ 2
-    assert kir_res.output.length() ≡ 0
-    assert kir_res.refusal_json.contains(«"issue":"wgsl_kir_not_implemented"»)
-    assert kir_res.refusal_json.contains(«"shape":"kir-printer"»)
+    assert kir_res.ok
+    assert kir_res.status ≡ 0
+    assert kir_res.refusal_json.length() ≡ 0
+    assert kir_res.output.contains("@compute @workgroup_size(64, 1, 1)")
+    assert kir_res.output.contains("fn k0(")
+    assert ¬ kir_res.output.contains("i64")
+    assert ¬ kir_res.output.contains("u64")
+
+    let DocumentResult json_res ← emit_kir_json_document(kir_text)
+    assert json_res.ok
+    assert json_res.status ≡ 0
+    assert json_res.refusal_json.length() ≡ 0
+    mut value env ← null
+
+    do {
+        let json parsed_doc ← test_json.parse(json_res.output)
+        env ↤ parsed_doc
+    }
+    catch err {
+        let _ ? ← err
+        panic "failed to parse JSON envelope"
+    }
+
+    assert env ≢ null
+    assert (test_value.get(env, "schema") ↦ signed ⊥ 0) ≡ 1
+    assert (test_value.get(env, "target") ↦ string ⊥ "") ≡ "wgsl"
+    assert (test_value.get(env, "wgsl") ↦ string ⊥ "") ≡ kir_res.output
+    let value refl ← test_value.get(env, "reflection")
+    assert (test_value.get(refl, "entry") ↦ string ⊥ "") ≡ "k0"
 
     let DocumentResult bad_hir ← emit_kir_document("+++ toml\n\n+++ sexp hir\n(artifact)\n")
     assert ¬bad_hir.ok
@@ -692,12 +729,22 @@ test "file and stdin byte buffers produce identical results across HIR and KIR t
         let CliOptions file_opts ← parse_cli_args(["emit", "--input-tier", "kir", path]) ⊥ CliOptions {}
         let DocumentResult file_res ← run_emit_options(file_opts)
         let DocumentResult stdin_res ← emit_bytes_for_tier(raw, "kir", false)
+        assert file_res.ok
+        assert file_res.status ≡ 0
+        assert file_res.refusal_json ≡ ""
         assert file_res.ok ≡ stdin_res.ok
         assert file_res.status ≡ stdin_res.status
         assert file_res.output ≡ stdin_res.output
         assert file_res.refusal_json ≡ stdin_res.refusal_json
-        assert file_res.status ≡ 2
-        assert file_res.refusal_json.contains(«"issue":"wgsl_kir_not_implemented"»)
+        assert file_res.output.contains("@compute @workgroup_size(64, 1, 1)")
+
+        let CliOptions file_json_opts ← parse_cli_args(["emit", "--input-tier", "kir", "--json", path]) ⊥ CliOptions {}
+        let DocumentResult file_json_res ← run_emit_options(file_json_opts)
+        let DocumentResult stdin_json_res ← emit_bytes_for_tier(raw, "kir", true)
+        assert file_json_res.ok
+        assert file_json_res.status ≡ 0
+        assert file_json_res.output ≡ stdin_json_res.output
+        assert file_json_res.refusal_json ≡ ""
     }
 
     let string stmts ← «(statement 0 (span 0 0)
@@ -715,6 +762,30 @@ test "file and stdin byte buffers produce identical results across HIR and KIR t
     assert text_res.status ≡ byte_res.status
     assert text_res.output ≡ byte_res.output
     assert text_res.refusal_json ≡ byte_res.refusal_json
+}
+
+test "refusal preserves pre-existing -o output file without overwriting" {
+    let string tmp_dir ← test_fs.create_temp_dir("", "wgsl_main_no_overwrite_") ⊥ ""
+    assert tmp_dir ≢ ""
+    let string out_path ← test_path.join([tmp_dir, "existing.wgsl"])
+    let string sentinel ← "// sentinel output must remain untouched\n"
+    test_fs.write_file(out_path, sentinel) ⊥ pass
+
+    let string bad_kir ← (test_fs.read_file<string>(kir_fixture_path("flat_copy.kir")) ⊥ "").replace(«\"id\":\"wgsl\",\"kind\":\"wgsl\"», «\"id\":\"metal\",\"kind\":\"metal\"»).replace(«("target" (string "wgsl"))», «("target" (string "metal"))»)
+    let string bad_path ← test_path.join([tmp_dir, "metal.kir"])
+    test_fs.write_file(bad_path, bad_kir) ⊥ pass
+
+    let CliOptions opts ← parse_cli_args(["emit", "--input-tier", "kir", "-o", out_path, bad_path]) ⊥ CliOptions {}
+    let DocumentResult res ← run_emit_options(opts)
+    assert ¬ res.ok
+    assert res.status ≡ 2
+    assert res.output ≡ ""
+    assert res.refusal_json.contains(«"issue":"wgsl_kir_target_refused"»)
+    assert ¬ write_output_if_ok(res, opts.output_path)
+
+    let string after ← test_fs.read_file<string>(out_path) ⊥ ""
+    test_fs.remove_tree(tmp_dir) ⊥ pass
+    assert after ≡ sentinel
 }
 
 test "missing input file fails with exit 66 wgsl_io_error and empty stdout" {
