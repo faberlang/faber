@@ -3567,7 +3567,23 @@ fn return_value_requires_borrowed_clone(
             Type::Ref(..) | Type::Option(_) | Type::Primitive(Primitive::Void)
         ) && !type_is_trivially_copy(payload, types);
     }
-    if !codegen.binding_is_borrowed_param(def_id) || codegen.binding_stores_option(def_id) {
+    let borrowed_local_alias = codegen.local_alias_bind_source(def_id).is_some()
+        && !codegen.binding_type(def_id).is_some_and(|ty| {
+            let (marker, _) = types.peel_access_marker(ty);
+            marker != Some(radix_types::AccessMarker::Mut)
+                && local_alias_uses_owned_handle(types, ty)
+        });
+    if (!codegen.binding_is_borrowed_param(def_id) && !borrowed_local_alias)
+        || codegen.binding_stores_option(def_id)
+    {
+        return false;
+    }
+    if borrowed_local_alias
+        && codegen.current_return_ty().is_some_and(|ret_ty| {
+            let (_, payload) = types.peel_access_marker(ret_ty);
+            matches!(types.get(payload), Type::Ref(..))
+        })
+    {
         return false;
     }
     let Some(type_id) = codegen.binding_type(def_id).or(expr.ty) else {

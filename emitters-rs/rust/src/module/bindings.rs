@@ -635,16 +635,10 @@ impl<'a> RustCodegen<'a> {
     }
 
     pub fn set_imported_function_params(&mut self, params: ImportedFunctionParams<'a>) {
+        // Imported params live in the provider's DefId space; never insert them
+        // into `option_param_defs` (keyed by local DefIds) or local parameters
+        // can collide and unwrap as `Option`.
         self.imported_function_params = params;
-        for param in self
-            .imported_function_params
-            .values()
-            .flat_map(|params| params.iter())
-        {
-            if param.optional && param.default.is_none() && param.default_literal.is_none() {
-                self.option_param_defs.insert(param.def_id);
-            }
-        }
     }
 
     pub fn set_gpu_builtins(&mut self, gpu_builtins: &[(DefId, GpuBuiltin)]) {
@@ -718,15 +712,9 @@ impl<'a> RustCodegen<'a> {
                         .collect(),
                 )
             }));
-        for param in self
-            .imported_namespace_function_params
-            .values()
-            .flat_map(|params| params.iter())
-        {
-            if param.optional && param.default.is_none() && param.default_literal.is_none() {
-                self.option_param_defs.insert(param.def_id);
-            }
-        }
+        // Imported namespace params live in the provider's DefId space; never
+        // insert them into `option_param_defs` (keyed by local DefIds) or
+        // local parameters can collide and unwrap as `Option`.
         self.recompute_boxed_fields();
         self.rebuild_namespace_indexes();
     }
