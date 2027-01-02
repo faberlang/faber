@@ -562,6 +562,7 @@ pub fn lower_analyzed_unit(
     bounded_byte_instantiation::ensure_byte_index_type(&mut types);
     scan::ensure_scan_types(unit.hir, &mut types);
     ordered_reduction::ensure_partial_types(unit.hir, &mut types);
+    control::reduction::space_opt::ensure_host_scratch_types(&mut types);
     ensure_activation_f64_work_types(unit.hir, unit.interner, &mut types);
     async_surface::ensure_carrier_types(&mut types);
     ensure_map_iteration_array_types(&mut types);

@@ -2,6 +2,7 @@
 
 pub mod candidate;
 pub mod deps;
+pub mod host_prep;
 pub mod layout;
 pub mod normalize;
 pub mod range_proof;
@@ -12,6 +13,8 @@ pub mod safety;
 pub use candidate::*;
 #[allow(unused_imports)]
 pub use deps::*;
+#[allow(unused_imports)]
+pub use host_prep::*;
 #[allow(unused_imports)]
 pub use layout::*;
 #[allow(unused_imports)]
@@ -30,6 +33,10 @@ mod candidate_test;
 #[cfg(test)]
 #[path = "deps_test.rs"]
 mod deps_test;
+
+#[cfg(test)]
+#[path = "host_prep_test.rs"]
+mod host_prep_test;
 
 #[cfg(test)]
 #[path = "layout_test.rs"]
