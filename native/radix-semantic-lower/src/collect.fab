@@ -1,0 +1,656 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Purpose}
+Implements the shallow top-level declaration collection pass for the native
+Faber frontend (\texttt{radix\_semantic\_lower}, E3 \texttt{\#5024}), mirroring
+\texttt{crates/radix-semantic-lower/src/passes/collect.rs} at freeze
+\texttt{eddf125c0}.
+
+\subsection*{Key Invariants}
+\begin{itemize}
+  \item Walks \texttt{Program.statements} in exact encounter order over a
+        constructed \texttt{\#5014} \texttt{AstStore}, predeclaring all module
+        items so forward calls and declaration-before-use resolve against the
+        root \texttt{ScopeTable}.
+  \item Allocates \texttt{\#5022} \texttt{DefId}s deterministically starting at
+        \texttt{USER\_DEF\_ID\_BASE} (\texttt{4096}), preserving visibility
+        tiers, extracted annotations, and original declaration spans.
+  \item Preserves the first declaration on duplicate names and records exact
+        \texttt{\#5007} diagnostics (\texttt{E0559}, \texttt{E0557},
+        \texttt{E0560}, \texttt{E0563}, \texttt{E0762}) with named arguments in
+        encounter order.
+  \item Produces \texttt{CollectOutput} containing the populated
+        \texttt{ScopeTable}, ordered \texttt{DeclBinding} list, typed
+        \texttt{ImportedBinding} list for \texttt{\#5025}/\texttt{\#5026}, and
+        the \texttt{DiagnosticBag}.
+\end{itemize}
+
++++ faber
+# Top-level declaration collection over constructed #5014 AstStore (#5024 E3).
+# Mirrors crates/radix-semantic-lower/src/passes/collect.rs at eddf125c0.
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { StmtId }
+import from "radix-syntax:storage"
+import from "radix-syntax:ast"
+import from "radix-types:ids" let { UnitId as TypeUnitId, DefId }
+import from "radix-types:table"
+import from "radix-semantic-core:scope"
+
+# Prior namespace-import binding seen in this compilation unit.
+class ImportAttempt {
+    let symbol.SymbolId name
+    let bool is_default
+    let span_mod.Span span
+}
+
+# Prior selective-import alias seen in one ImportDecl.
+class SelectiveSeen {
+    let symbol.SymbolId name
+    let span_mod.Span span
+}
+
+# Mutable accumulator used during one shallow collection walk.
+class CollectState {
+    let ast.AstStore ast_store
+    let symbol.Interner interner
+    let string file
+    let unsigned unit_id
+    mut scope.ScopeTable scopes
+    mut list<scope.DeclBinding> bindings
+    mut list<scope.ImportedBinding> imports
+    mut list<scope.DuplicateDecl> duplicates
+    mut list<ImportAttempt> import_attempts
+    mut diagnostic.DiagnosticBag diagnostics
+}
+
+# Typed collection output consumed by E4 (#5025), E5 (#5026), and coordinator (#5037).
+@ public
+class CollectOutput {
+    let TypeUnitId unit
+    mut scope.ScopeTable scopes
+    mut list<scope.DeclBinding> bindings
+    mut list<scope.ImportedBinding> imports
+    mut list<scope.DuplicateDecl> duplicates
+    mut diagnostic.DiagnosticBag diagnostics
+    let bool ok
+}
+
+# Return the first error diagnostic recorded during collection, if any.
+@ public
+fn collect_first_error(CollectOutput output) → diagnostic.Diagnostic ∪ none {
+    let list<diagnostic.Diagnostic> errs ← diagnostic.bag_errors(output.diagnostics)
+
+    if errs.length() ≡ 0 then return null
+
+    return errs[0]
+}
+
+fn resolve_name_or_empty(symbol.Interner interner, symbol.SymbolId sym) → string {
+    return interner.resolve(sym) ⁇ ""
+}
+
+fn push_simple_diag(mut CollectState st, string code, span_mod.Span sp, string arg_name, string arg_value) → void {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Resolve)
+    assert base ⊭ none
+    let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, st.unit_id, st.file, sp)
+    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, arg_name, arg_value)
+    diagnostic.bag_push(mut st.diagnostics, d1)
+}
+
+fn push_collision_diag(mut CollectState st, string code, string name_text, span_mod.Span first_span, span_mod.Span dup_span) → void {
+    let diagnostic.Diagnostic ∪ none base ← diagnostic.diagnostic_from_flat_id(code, Resolve)
+    assert base ⊭ none
+    let diagnostic.Diagnostic d0 ← diagnostic.diagnostic_with_file_span(base, st.unit_id, st.file, dup_span)
+    let diagnostic.Diagnostic d1 ← diagnostic.diagnostic_with_arg(d0, "name", name_text)
+    let diagnostic.Diagnostic d2 ← diagnostic.diagnostic_with_arg(d1, "first_start", "§"(first_span.start))
+    let diagnostic.Diagnostic d3 ← diagnostic.diagnostic_with_arg(d2, "first_end", "§"(first_span.end))
+    let diagnostic.Diagnostic d4 ← diagnostic.diagnostic_with_arg(d3, "duplicate_start", "§"(dup_span.start))
+    diagnostic.bag_push(mut st.diagnostics, diagnostic.diagnostic_with_arg(d4, "duplicate_end", "§"(dup_span.end)))
+}
+
+fn record_scope_error(mut CollectState st, scope.ScopeError err, symbol.SymbolId sym, span_mod.Span sp) → void {
+    let string name_text ← resolve_name_or_empty(st.interner, sym)
+    let scope.DuplicateDecl ∪ none dup ← scope.scope_error_duplicate(err)
+
+    if dup ⊭ none {
+        st.duplicates.append(dup)
+        let diagnostic.Diagnostic diag ← scope.duplicate_diagnostic(dup, name_text, st.unit_id, st.file)
+        diagnostic.bag_push(mut st.diagnostics, diag)
+        return
+    }
+
+    push_simple_diag(mut st, "E0762", sp, "reason", scope.scope_error_detail(err))
+}
+
+fn define_decl_symbol(mut CollectState st, symbol.SymbolId name, scope.SymbolKind kind, scope.VisibilityTier vis, list<scope.AnnotationRecord> anns, bool is_mutable, span_mod.Span sp) → DefId ∪ none {
+    do {
+        let scope.DeclBinding binding ← scope.scope_table_define_fresh(mut st.scopes, name, kind, vis, anns, is_mutable, sp)
+        st.bindings.append(binding)
+        return binding.def_id
+    }
+    catch err {
+        record_scope_error(mut st, err, name, sp)
+        return null
+    }
+}
+
+fn define_variant_member(mut CollectState st, DefId parent_def, symbol.SymbolId name, scope.VisibilityTier vis, list<scope.AnnotationRecord> anns, span_mod.Span sp) → void {
+    do {
+        let scope.DeclBinding binding ← scope.scope_table_define_variant(mut st.scopes, parent_def, name, vis, anns, sp)
+        st.bindings.append(binding)
+    }
+    catch err {
+        record_scope_error(mut st, err, name, sp)
+    }
+}
+
+fn define_space_member(mut CollectState st, DefId space_def, symbol.SymbolId name, scope.SymbolKind kind, scope.VisibilityTier vis, list<scope.AnnotationRecord> anns, span_mod.Span sp) → void {
+    do {
+        let scope.DeclBinding binding ← scope.scope_table_define_space_member(mut st.scopes, space_def, name, kind, vis, anns, sp)
+        st.bindings.append(binding)
+    }
+    catch err {
+        record_scope_error(mut st, err, name, sp)
+    }
+}
+
+fn find_default_import_collision(list<ImportAttempt> attempts, symbol.SymbolId name, bool is_default) → ImportAttempt ∪ none {
+    for from attempts let prior {
+        if prior.name.index ≡ name.index and (is_default or prior.is_default) then return prior
+    }
+
+    return null
+}
+
+fn find_selective_seen(list<SelectiveSeen> seen, symbol.SymbolId name) → SelectiveSeen ∪ none {
+    for from seen let prior {
+        if prior.name.index ≡ name.index then return prior
+    }
+
+    return null
+}
+
+fn derive_path_tail(string raw_path) → string {
+    let list<string> colon_parts ← raw_path.split(":")
+    let string after_colon ← when colon_parts.length() ≻ 0 then colon_parts[colon_parts.length() - 1] else raw_path
+    let list<string> slash_parts ← after_colon.split("/")
+    return when slash_parts.length() ≻ 0 then slash_parts[slash_parts.length() - 1] else after_colon
+}
+
+fn register_imported_record(mut CollectState st, scope.ImportedBinding imp, span_mod.Span sp) → void {
+    st.imports.append(imp)
+
+    do {
+        scope.scope_table_register_imported_binding(mut st.scopes, imp)
+    }
+    catch err {
+        record_scope_error(mut st, err, imp.local_name, sp)
+    }
+}
+
+fn collect_namespace_import(mut CollectState st, symbol.SymbolId path, bool is_public, symbol.SymbolId local_name, symbol.SymbolId canonical_name, bool is_default, scope.VisibilityTier vis, list<scope.AnnotationRecord> anns, span_mod.Span sp) → void {
+    let ImportAttempt ∪ none prior ← find_default_import_collision(st.import_attempts, local_name, is_default)
+
+    if prior ⊭ none {
+        let string name_text ← resolve_name_or_empty(st.interner, local_name)
+        push_collision_diag(mut st, "E0557", name_text, prior.span, sp)
+        return
+    }
+
+    st.import_attempts.append(ImportAttempt { name ← local_name, is_default ← is_default, span ← sp })
+    let scope.DeclBinding ∪ none existing_mod ← scope.scope_table_lookup_module(st.scopes, local_name)
+
+    if existing_mod ⊭ none then return
+
+    let scope.DeclBinding ∪ none existing_val ← scope.scope_table_lookup_value(st.scopes, local_name)
+
+    if existing_val ⊭ none and is_default {
+        let string name_text ← resolve_name_or_empty(st.interner, local_name)
+        push_collision_diag(mut st, "E0560", name_text, existing_val.span, sp)
+        return
+    }
+
+    let DefId ∪ none def_id ← define_decl_symbol(mut st, local_name, scope.sym_module(), vis, anns, false, sp)
+
+    if def_id ⊨ none then return
+
+    let scope.ImportedBinding imp ← scope.ImportedBinding { local_name ← local_name, canonical_name ← canonical_name, module_path ← path, def_id ← def_id, kind ← scope.sym_module(), namespace ← scope.ns_module(), visibility ← vis, is_selective ← false, is_inferred ← is_default, is_public_reexport ← is_public, span ← sp }
+    register_imported_record(mut st, imp, sp)
+}
+
+fn collect_selective_import(mut CollectState st, symbol.SymbolId path, bool is_public, list<ast.ImportBinding> bindings, scope.VisibilityTier vis, list<scope.AnnotationRecord> anns) → void {
+    mut list<SelectiveSeen> seen ← []
+
+    for from bindings let item {
+        let ast.Ident target ← item.alias ⁇ item.name
+        let SelectiveSeen ∪ none prior ← find_selective_seen(seen, target.name)
+
+        if prior ⊭ none {
+            let string name_text ← resolve_name_or_empty(st.interner, target.name)
+            push_collision_diag(mut st, "E0563", name_text, prior.span, target.span)
+            continue
+        }
+
+        seen.append(SelectiveSeen { name ← target.name, span ← target.span })
+        let DefId ∪ none def_id ← define_decl_symbol(mut st, target.name, scope.sym_local(), vis, anns, false, target.span)
+
+        if def_id ⊨ none then continue
+
+        let scope.ImportedBinding imp ← scope.ImportedBinding { local_name ← target.name, canonical_name ← item.name.name, module_path ← path, def_id ← def_id, kind ← scope.sym_local(), namespace ← scope.ns_value(), visibility ← vis, is_selective ← true, is_inferred ← false, is_public_reexport ← is_public, span ← target.span }
+        register_imported_record(mut st, imp, target.span)
+    }
+}
+
+fn collect_import_decl(mut CollectState st, symbol.SymbolId path, bool is_public, ast.ImportKind kind, list<ast.ImportBinding> bindings, scope.VisibilityTier vis, list<scope.AnnotationRecord> anns, span_mod.Span sp) → void {
+    match kind {
+        case ImportSelective {
+            collect_selective_import(mut st, path, is_public, bindings, vis, anns)
+            return
+        }
+        default {}
+    }
+
+    if bindings.length() ≻ 0 {
+        let ast.ImportBinding first ← bindings[0]
+        let ast.Ident target ← first.alias ⁇ first.name
+        let bool is_default ← first.alias ⊨ none
+        collect_namespace_import(mut st, path, is_public, target.name, first.name.name, is_default, vis, anns, target.span)
+        return
+    }
+
+    let string derived ← derive_path_tail(resolve_name_or_empty(st.interner, path))
+    let symbol.SymbolId derived_sym ← st.interner.lookup(derived) ⁇ path
+    collect_namespace_import(mut st, path, is_public, derived_sym, derived_sym, true, vis, anns, sp)
+}
+
+fn collect_enum_members(mut CollectState st, DefId ∪ none enum_def, list<ast.EnumMember> members) → void {
+    if enum_def ⊨ none then return
+
+    for from members let member {
+        define_variant_member(mut st, enum_def, member.name.name, scope.vis_public(), [], member.name.span)
+    }
+}
+
+fn collect_union_variants(mut CollectState st, DefId ∪ none union_def, list<ast.VariantDecl> variants) → void {
+    if union_def ⊨ none then return
+
+    for from variants let variant_decl {
+        define_variant_member(mut st, union_def, variant_decl.name.name, scope.vis_public(), [], variant_decl.name.span)
+    }
+}
+
+fn collect_space_members(mut CollectState st, DefId ∪ none space_def, list<ast.SpaceAxis> axes, list<ast.SpaceMethod> methods) → void {
+    if space_def ⊨ none then return
+
+    for from axes let axis {
+        define_space_member(mut st, space_def, axis.name.name, scope.sym_space_axis(), scope.vis_public(), [], axis.span)
+    }
+
+    for from methods let method {
+        define_space_member(mut st, space_def, method.name.name, scope.sym_method(), scope.vis_public(), [], method.span)
+    }
+}
+
+fn collect_var_decl(mut CollectState st, ast.AstMutability mutability, ast.BindingPattern binding, scope.VisibilityTier vis, list<scope.AnnotationRecord> anns, span_mod.Span sp) → void {
+    match binding {
+        case BindIdent let ident {
+            mut bool is_mut ← false
+
+            match mutability {
+                case ast.AstMutability.Mutable {
+                    is_mut ← true
+                }
+                case ast.AstMutability.Immutable {}
+            }
+
+            let DefId ∪ none ? ← define_decl_symbol(mut st, ident.name, scope.sym_local(), vis, anns, is_mut, ident.span)
+        }
+        default {
+            push_simple_diag(mut st, "E0762", sp, "reason", "top_level_pattern")
+        }
+    }
+}
+
+fn collect_decl_node(mut CollectState st, ast.DeclNode decl, list<scope.AnnotationRecord> stmt_anns) → void {
+    let list<scope.AnnotationRecord> anns ← scope.merge_annotations(stmt_anns, scope.extract_annotations(decl.annotations))
+    let scope.VisibilityTier vis ← scope.visibility_for_decl(anns, st.interner)
+
+    match decl.kind {
+        case VarDecl let mutability, ?, ?, binding, ?, ? {
+            collect_var_decl(mut st, mutability, binding, vis, anns, decl.span)
+        }
+        case SizeDecl let name, ?, is_static {
+            if is_static {
+                let DefId ∪ none ? ← define_decl_symbol(mut st, name.name, scope.sym_local(), vis, anns, false, name.span)
+            }
+        }
+        case FuncDecl let name, ?, ?, ?, ?, ?, ?, ?, ?, ? {
+            let DefId ∪ none ? ← define_decl_symbol(mut st, name.name, scope.sym_function(), vis, anns, false, name.span)
+        }
+        case ClassDecl let name, ?, ?, ?, ?, ? {
+            let DefId ∪ none ? ← define_decl_symbol(mut st, name.name, scope.sym_struct(), vis, anns, false, name.span)
+        }
+        case InterfaceDecl let name, ?, ?, ? {
+            let DefId ∪ none ? ← define_decl_symbol(mut st, name.name, scope.sym_interface(), vis, anns, false, name.span)
+        }
+        case TypeAliasDecl let name, ?, ? {
+            let DefId ∪ none ? ← define_decl_symbol(mut st, name.name, scope.sym_type_alias(), vis, anns, false, name.span)
+        }
+        case SchemaDecl let name, ?, ? {
+            let DefId ∪ none ? ← define_decl_symbol(mut st, name.name, scope.sym_schema(), vis, anns, false, name.span)
+        }
+        case SpaceDecl let name, ?, axes, ?, methods, ? {
+            let DefId ∪ none space_def ← define_decl_symbol(mut st, name.name, scope.sym_space(), vis, anns, false, name.span)
+            collect_space_members(mut st, space_def, axes, methods)
+        }
+        case EnumDecl let name, members, ? {
+            let DefId ∪ none enum_def ← define_decl_symbol(mut st, name.name, scope.sym_enum(), vis, anns, false, name.span)
+            collect_enum_members(mut st, enum_def, members)
+        }
+        case UnionDecl let name, ?, ?, variants, ? {
+            let DefId ∪ none union_def ← define_decl_symbol(mut st, name.name, scope.sym_enum(), vis, anns, false, name.span)
+            collect_union_variants(mut st, union_def, variants)
+        }
+        case ImportDecl let path, is_public, kind, bindings {
+            collect_import_decl(mut st, path, is_public, kind, bindings, vis, anns, decl.span)
+        }
+        default {}
+    }
+}
+
+fn collect_top_stmt(mut CollectState st, StmtId stmt_id) → void {
+    do {
+        let ast.StmtNode stmt ← st.ast_store.stmt(stmt_id)
+
+        match stmt.kind {
+            case DeclStmt let decl_id {
+                let ast.DeclNode decl ← st.ast_store.decl(decl_id)
+                let list<scope.AnnotationRecord> stmt_anns ← scope.extract_annotations(stmt.annotations)
+                collect_decl_node(mut st, decl, stmt_anns)
+            }
+            default {}
+        }
+    }
+    catch err {
+        push_simple_diag(mut st, "E0762", span_mod.span_default(), "reason", storage.storage_error_tag(err))
+    }
+}
+
+# Collect all top-level declarations in encounter order into `scopes`.
+@ public
+fn collect_program(ast.AstStore ast_store, ast.Program program, symbol.Interner interner, scope.ScopeTable scopes, table.TypeTable types, string file) → CollectOutput {
+    let TypeUnitId unit ← table.table_unit(types)
+    mut CollectState st ← CollectState { ast_store ← ast_store, interner ← interner, file ← file, unit_id ← unit.value, scopes ← scopes, bindings ← [], imports ← [], duplicates ← [], import_attempts ← [], diagnostics ← diagnostic.bag_new() }
+
+    for from program.statements let stmt_id {
+        collect_top_stmt(mut st, stmt_id)
+    }
+
+    let bool ok ← ¬ diagnostic.bag_has_errors(st.diagnostics)
+    return CollectOutput { unit ← unit, scopes ← st.scopes, bindings ← st.bindings, imports ← st.imports, duplicates ← st.duplicates, diagnostics ← st.diagnostics, ok ← ok }
+}
+
+# Convenience entry point creating a fresh ScopeTable for the unit.
+@ public
+fn collect_unit(ast.AstStore ast_store, ast.Program program, symbol.Interner interner, table.TypeTable types, string file) → CollectOutput {
+    let TypeUnitId unit ← table.table_unit(types)
+    let scope.ScopeTable scopes ← scope.scope_table_new(unit)
+    return collect_program(ast_store, program, interner, scopes, types, file)
+}
+
++++ faber test
+import from "radix-diagnostics:span" let span_mod
+import from "radix-diagnostics:diagnostic"
+import from "radix-lexer:symbol"
+import from "radix-syntax:ids" let { StmtId, DeclId, UnitId as SynUnitId, make_unit_id }
+import from "radix-syntax:storage"
+import from "radix-syntax:ast"
+import from "radix-types:ids" let { UnitId as TypeUnitId, USER_DEF_ID_BASE, unit_id_new }
+import from "radix-types:table"
+import from "radix-semantic-core:scope"
+
+fn make_public_ann(symbol.Interner interner, span_mod.Span sp) → ast.Annotation {
+    let symbol.SymbolId pub_sym ← interner.intern("public")
+    return ast.Annotation { name ← ast.ident_new(pub_sym, sp), fields ← [], raw_args ← [], span ← sp }
+}
+
+fn make_doc_ann(symbol.Interner interner, string text, span_mod.Span sp) → ast.Annotation {
+    let symbol.SymbolId doc_sym ← interner.intern("doc")
+    let symbol.SymbolId key_sym ← interner.intern("text")
+    let ast.AnnotationField field ← ast.AnnotationField { name ← ast.ident_new(key_sym, sp), raw_value ← text, span ← sp }
+    return ast.Annotation { name ← ast.ident_new(doc_sym, sp), fields ← [field], raw_args ← [], span ← sp }
+}
+
+fn push_decl_stmt(ast.AstStore ast_store, ast.DeclKind kind, list<ast.Annotation> anns, span_mod.Span sp) → StmtId ⇥ storage.StorageError {
+    let DeclId decl_id ← ast_store.insert_decl(ast.decl_node_new(kind, sp, anns, [], null), null)
+    return ast_store.insert_stmt(ast.stmt_node_new(variant DeclStmt { decl ← decl_id }, sp, [], [], null), null)
+}
+
+describe "E3 collect declaration pass" {
+    test "predeclares forward calls in encounter order with deterministic DefIds" {
+        let SynUnitId syn_u ← make_unit_id(1)
+        let TypeUnitId typ_u ← unit_id_new(1)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId caller_sym ← interner.intern("caller")
+        let symbol.SymbolId callee_sym ← interner.intern("callee")
+
+        do {
+            let ast.DeclKind k1 ← variant FuncDecl { name ← ast.ident_new(caller_sym, span_mod.span_new(0, 6)), type_params ← [], params ← [], modifiers ← [], posture ← SyncFinite, ret ← null, err ← null, body ← null, kernel_head ← false, is_arena ← false }
+            let ast.DeclKind k2 ← variant FuncDecl { name ← ast.ident_new(callee_sym, span_mod.span_new(40, 46)), type_params ← [], params ← [], modifiers ← [], posture ← SyncFinite, ret ← null, err ← null, body ← null, kernel_head ← false, is_arena ← false }
+            let StmtId s1 ← push_decl_stmt(ast_store, k1, [make_public_ann(interner, span_mod.span_new(0, 7)), make_doc_ann(interner, "calls forward", span_mod.span_new(8, 25))], span_mod.span_new(0, 30))
+            let StmtId s2 ← push_decl_stmt(ast_store, k2, [], span_mod.span_new(40, 60))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s1, s2], [], [], span_mod.span_new(0, 60))
+            let CollectOutput out ← collect_unit(ast_store, prog, interner, types, "forward.fab")
+
+            assert out.ok
+            assert out.bindings.length() ≡ 2
+            assert out.bindings[0].def_id.raw ≡ USER_DEF_ID_BASE
+            assert out.bindings[1].def_id.raw ≡ USER_DEF_ID_BASE + 1
+            assert scope.visibility_tier_eq(out.bindings[0].visibility, scope.vis_public())
+            assert scope.visibility_tier_eq(out.bindings[1].visibility, scope.vis_private())
+            assert out.bindings[0].annotations.length() ≡ 2
+            assert out.bindings[0].annotations[1].fields.length() ≡ 1
+            assert out.bindings[0].annotations[1].fields[0].raw_value ≡ "calls forward"
+
+            let scope.DeclBinding ∪ none forward_target ← scope.scope_table_lookup_value(out.scopes, callee_sym)
+            assert forward_target ⊭ none
+            assert forward_target.def_id.raw ≡ USER_DEF_ID_BASE + 1
+            assert span_mod.span_eq(forward_target.span, span_mod.span_new(40, 46))
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "separates value and type namespaces for identical names" {
+        let SynUnitId syn_u ← make_unit_id(2)
+        let TypeUnitId typ_u ← unit_id_new(2)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(2)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId name_sym ← interner.intern("Point")
+
+        do {
+            let ast.DeclKind k_cls ← variant ClassDecl { name ← ast.ident_new(name_sym, span_mod.span_new(0, 5)), type_params ← [], implements ← [], members ← [], end_trivia ← [], opener_comment ← null }
+            let ast.DeclKind k_fn ← variant FuncDecl { name ← ast.ident_new(name_sym, span_mod.span_new(25, 30)), type_params ← [], params ← [], modifiers ← [], posture ← SyncFinite, ret ← null, err ← null, body ← null, kernel_head ← false, is_arena ← false }
+            let StmtId s_cls ← push_decl_stmt(ast_store, k_cls, [make_public_ann(interner, span_mod.span_new(0, 7))], span_mod.span_new(0, 20))
+            let StmtId s_fn ← push_decl_stmt(ast_store, k_fn, [], span_mod.span_new(25, 45))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_cls, s_fn], [], [], span_mod.span_new(0, 45))
+            let CollectOutput out ← collect_unit(ast_store, prog, interner, types, "namespaces.fab")
+
+            assert out.ok
+            assert out.duplicates.length() ≡ 0
+            let scope.DeclBinding ∪ none typ_b ← scope.scope_table_lookup_type(out.scopes, name_sym)
+            let scope.DeclBinding ∪ none val_b ← scope.scope_table_lookup_value(out.scopes, name_sym)
+            assert typ_b ⊭ none and val_b ⊭ none
+            assert typ_b.def_id.raw ≢ val_b.def_id.raw
+            assert scope.visibility_tier_eq(typ_b.visibility, scope.vis_public())
+            assert scope.visibility_tier_eq(val_b.visibility, scope.vis_private())
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "reports duplicate declarations preserving first failure, span, and named args" {
+        let SynUnitId syn_u ← make_unit_id(3)
+        let TypeUnitId typ_u ← unit_id_new(3)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(3)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId dup_sym ← interner.intern("worker")
+        let symbol.SymbolId second_dup ← interner.intern("count")
+
+        do {
+            let ast.DeclKind k1 ← variant FuncDecl { name ← ast.ident_new(dup_sym, span_mod.span_new(3, 9)), type_params ← [], params ← [], modifiers ← [], posture ← SyncFinite, ret ← null, err ← null, body ← null, kernel_head ← false, is_arena ← false }
+            let ast.DeclKind k2 ← variant FuncDecl { name ← ast.ident_new(dup_sym, span_mod.span_new(30, 36)), type_params ← [], params ← [], modifiers ← [], posture ← SyncFinite, ret ← null, err ← null, body ← null, kernel_head ← false, is_arena ← false }
+            let ast.DeclKind k3 ← variant VarDecl { mutability ← ast.AstMutability.Immutable, await_form ← null, ty ← null, binding ← variant BindIdent { name ← ast.ident_new(second_dup, span_mod.span_new(50, 55)) }, init ← null, compile_time ← false }
+            let ast.DeclKind k4 ← variant VarDecl { mutability ← ast.AstMutability.Mutable, await_form ← null, ty ← null, binding ← variant BindIdent { name ← ast.ident_new(second_dup, span_mod.span_new(70, 75)) }, init ← null, compile_time ← false }
+            let StmtId s1 ← push_decl_stmt(ast_store, k1, [], span_mod.span_new(0, 20))
+            let StmtId s2 ← push_decl_stmt(ast_store, k2, [], span_mod.span_new(27, 45))
+            let StmtId s3 ← push_decl_stmt(ast_store, k3, [], span_mod.span_new(50, 60))
+            let StmtId s4 ← push_decl_stmt(ast_store, k4, [], span_mod.span_new(70, 80))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s1, s2, s3, s4], [], [], span_mod.span_new(0, 80))
+            let CollectOutput out ← collect_unit(ast_store, prog, interner, types, "dups.fab")
+
+            assert ¬ out.ok
+            assert out.duplicates.length() ≡ 2
+            assert diagnostic.bag_error_count(out.diagnostics) ≡ 2
+
+            let diagnostic.Diagnostic ∪ none first_err ← collect_first_error(out)
+            assert first_err ⊭ none
+            assert (diagnostic.diagnostic_effective_code(first_err) ⁇ "") ≡ "E0559"
+            assert (diagnostic.arg_value(first_err.args, "name") ⁇ "") ≡ "worker"
+            assert (diagnostic.arg_value(first_err.args, "namespace") ⁇ "") ≡ "value"
+            assert (diagnostic.arg_value(first_err.args, "first_start") ⁇ "") ≡ "3"
+            assert (diagnostic.arg_value(first_err.args, "first_end") ⁇ "") ≡ "9"
+            assert (diagnostic.arg_value(first_err.args, "duplicate_start") ⁇ "") ≡ "30"
+            assert (diagnostic.arg_value(first_err.args, "duplicate_end") ⁇ "") ≡ "36"
+
+            # First declaration remains bound and untouched.
+            let scope.DeclBinding ∪ none kept ← scope.scope_table_lookup_value(out.scopes, dup_sym)
+            assert kept ⊭ none
+            assert span_mod.span_eq(kept.span, span_mod.span_new(3, 9))
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "collects selective imports as typed ImportedBinding records and catches E0563" {
+        let SynUnitId syn_u ← make_unit_id(4)
+        let TypeUnitId typ_u ← unit_id_new(4)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(4)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId path_sym ← interner.intern("faber:fs")
+        let symbol.SymbolId read_sym ← interner.intern("read_file")
+        let symbol.SymbolId alias_sym ← interner.intern("rf")
+
+        do {
+            let ast.ImportBinding b1 ← ast.ImportBinding { name ← ast.ident_new(read_sym, span_mod.span_new(10, 19)), alias ← ast.ident_new(alias_sym, span_mod.span_new(23, 25)), span ← span_mod.span_new(10, 25) }
+            let ast.ImportBinding b2 ← ast.ImportBinding { name ← ast.ident_new(read_sym, span_mod.span_new(27, 36)), alias ← ast.ident_new(alias_sym, span_mod.span_new(40, 42)), span ← span_mod.span_new(27, 42) }
+            let ast.DeclKind k_imp ← variant ImportDecl { path ← path_sym, is_public ← false, kind ← ImportSelective, bindings ← [b1, b2] }
+            let StmtId s_imp ← push_decl_stmt(ast_store, k_imp, [], span_mod.span_new(0, 44))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_imp], [], [], span_mod.span_new(0, 44))
+            let CollectOutput out ← collect_unit(ast_store, prog, interner, types, "imports.fab")
+
+            assert ¬ out.ok
+            assert out.imports.length() ≡ 1
+            assert out.imports[0].is_selective
+            assert out.imports[0].local_name.index ≡ alias_sym.index
+            assert out.imports[0].canonical_name.index ≡ read_sym.index
+
+            let diagnostic.Diagnostic ∪ none first_err ← collect_first_error(out)
+            assert first_err ⊭ none
+            assert (diagnostic.diagnostic_effective_code(first_err) ⁇ "") ≡ "E0563"
+            assert (diagnostic.arg_value(first_err.args, "name") ⁇ "") ≡ "rf"
+            assert (diagnostic.arg_value(first_err.args, "first_start") ⁇ "") ≡ "23"
+            assert (diagnostic.arg_value(first_err.args, "duplicate_start") ⁇ "") ≡ "40"
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "allows inner scope shadowing of collected top-level declaration" {
+        let SynUnitId syn_u ← make_unit_id(5)
+        let TypeUnitId typ_u ← unit_id_new(5)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(5)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId x_sym ← interner.intern("total")
+
+        do {
+            let ast.DeclKind k1 ← variant VarDecl { mutability ← ast.AstMutability.Immutable, await_form ← null, ty ← null, binding ← variant BindIdent { name ← ast.ident_new(x_sym, span_mod.span_new(0, 5)) }, init ← null, compile_time ← false }
+            let StmtId s1 ← push_decl_stmt(ast_store, k1, [], span_mod.span_new(0, 10))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s1], [], [], span_mod.span_new(0, 10))
+            mut CollectOutput out ← collect_unit(ast_store, prog, interner, types, "shadow.fab")
+            assert out.ok
+
+            let scope.DeclBinding ∪ none top ← scope.scope_table_lookup_value(out.scopes, x_sym)
+            assert top ⊭ none
+
+            let scope.ScopeId ? ← scope.scope_table_enter(mut out.scopes, scope.scope_block())
+            let scope.DeclBinding inner ← scope.scope_table_define_fresh(mut out.scopes, x_sym, scope.sym_local(), scope.vis_private(), [], true, span_mod.span_new(20, 25))
+            let scope.DeclBinding ∪ none active ← scope.scope_table_lookup_value(out.scopes, x_sym)
+            assert active ⊭ none and active.def_id.raw ≡ inner.def_id.raw
+
+            scope.scope_table_exit(mut out.scopes)
+            let scope.DeclBinding ∪ none after_exit ← scope.scope_table_lookup_value(out.scopes, x_sym)
+            assert after_exit ⊭ none and after_exit.def_id.raw ≡ top.def_id.raw
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+
+    test "catches E0557 default import collision, E0762 destructuring, and enum variants" {
+        let SynUnitId syn_u ← make_unit_id(6)
+        let TypeUnitId typ_u ← unit_id_new(6)
+        let ast.AstStore ast_store ← ast.make_ast_store(syn_u)
+        let symbol.Interner interner ← symbol.interner_new(6)
+        let table.TypeTable types ← table.table_new(typ_u)
+        let symbol.SymbolId path_a ← interner.intern("pkg_a:util")
+        let symbol.SymbolId path_b ← interner.intern("pkg_b:util")
+        let symbol.SymbolId ? ← interner.intern("util")
+        let symbol.SymbolId enum_sym ← interner.intern("Color")
+        let symbol.SymbolId red_sym ← interner.intern("Red")
+
+        do {
+            let ast.DeclKind k_imp1 ← variant ImportDecl { path ← path_a, is_public ← false, kind ← ImportBare, bindings ← [] }
+            let ast.DeclKind k_imp2 ← variant ImportDecl { path ← path_b, is_public ← false, kind ← ImportBare, bindings ← [] }
+            let ast.DeclKind k_pat ← variant VarDecl { mutability ← ast.AstMutability.Immutable, await_form ← null, ty ← null, binding ← variant BindArray { elements ← [], rest ← null, span ← span_mod.span_new(48, 60) }, init ← null, compile_time ← false }
+            let ast.EnumMember m1 ← ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(red_sym, span_mod.span_new(70, 73)), value ← null, span ← span_mod.span_new(70, 73) }
+            let ast.EnumMember m2 ← ast.EnumMember { leading_trivia ← [], name ← ast.ident_new(red_sym, span_mod.span_new(75, 78)), value ← null, span ← span_mod.span_new(75, 78) }
+            let ast.DeclKind k_enum ← variant EnumDecl { name ← ast.ident_new(enum_sym, span_mod.span_new(62, 67)), members ← [m1, m2], end_trivia ← [] }
+            let StmtId s_imp1 ← push_decl_stmt(ast_store, k_imp1, [], span_mod.span_new(0, 22))
+            let StmtId s_imp2 ← push_decl_stmt(ast_store, k_imp2, [], span_mod.span_new(24, 46))
+            let StmtId s_pat ← push_decl_stmt(ast_store, k_pat, [], span_mod.span_new(48, 60))
+            let StmtId s_enum ← push_decl_stmt(ast_store, k_enum, [], span_mod.span_new(62, 80))
+            let ast.Program prog ← ast.program_new(syn_u, null, [s_imp1, s_imp2, s_pat, s_enum], [], [], span_mod.span_new(0, 80))
+            let CollectOutput out ← collect_unit(ast_store, prog, interner, types, "edge_cases.fab")
+
+            assert ¬ out.ok
+            let list<diagnostic.Diagnostic> errs ← diagnostic.bag_errors(out.diagnostics)
+            assert errs.length() ≡ 3
+            assert (diagnostic.diagnostic_effective_code(errs[0]) ⁇ "") ≡ "E0557"
+            assert (diagnostic.diagnostic_effective_code(errs[1]) ⁇ "") ≡ "E0762"
+            assert (diagnostic.diagnostic_effective_code(errs[2]) ⁇ "") ≡ "E0559"
+
+            let scope.DeclBinding ∪ none enum_b ← scope.scope_table_lookup_type(out.scopes, enum_sym)
+            assert enum_b ⊭ none
+            assert scope.scope_table_lookup_variant(out.scopes, enum_b.def_id, red_sym) ⊭ none
+            assert scope.scope_table_lookup_value(out.scopes, red_sym) ⊨ none
+        }
+        catch unexpected {
+            assert false
+        }
+    }
+}
