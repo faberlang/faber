@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+summary = "Admit returned-tensor kernel when a mutable expanded local is updated by a self-read."
+
++++ faber
+import from "faber:console"
+
+@ public
+kernel self_update(tensor<f32, [2, 3]> x, tensor<f32, [2, 1]> means) → tensor<f32, [2, 3]> {
+    mut tensor<f32, [2, 3]> repeated ← x - means.expanded([2, 3])
+    repeated ← repeated + x
+    return repeated
+}
+
+main {
+    let tensor<f32, [2, 3]> x ↤ [1.0, 5.0, 3.0, 8.0, 8.0, 8.0]
+    let tensor<f32, [2, 1]> means ↤ [3.0, 8.0]
+    console.out ⇇ "§\n"(self_update(x, means))
+}
+
++++ text stdout
+[-1.0, 7.0, 3.0, 8.0, 8.0, 8.0]
