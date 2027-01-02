@@ -1,0 +1,964 @@
++++ toml
+locale = "en"
+
++++ faber
+# Printer state tables, witness bitflags, locale surface, and error latch for F1 (#5038).
+# Mirrors `crates/radix-hir-faber/src/state.rs` with read-only HIR/type/symbol/locale views.
+# Uses `b32` bitmasks for witness flags and `pk` for `radix-locale:pack` alias alignment.
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+import from "radix-locale:lookup" let locale_lookup
+
+# --- Output formatting style and normalizers ---
+
+@ public
+enum FormatStyle {
+    Preserve,
+    Canonical,
+    Compact,
+    Common
+}
+
+@ public
+fn format_style_is_preserve(FormatStyle style) → bool {
+    match style {
+        case Preserve then return true
+        default then return false
+    }
+}
+
+@ public
+fn format_style_is_canonical(FormatStyle style) → bool {
+    match style {
+        case Canonical then return true
+        default then return false
+    }
+}
+
+@ public
+const string MIGRATION_NORMALIZE_KERNEL_HEADS = "normalize-kernel-heads"
+
+@ public
+class NormalizerSet {
+    let set<string> active
+
+    fn normalizes_kernel_heads() → bool {
+        return MIGRATION_NORMALIZE_KERNEL_HEADS ∈ self.active
+    }
+}
+
+@ public
+fn normalizer_set_empty() → NormalizerSet {
+    return NormalizerSet { active ← empty }
+}
+
+@ public
+fn normalizer_set_from(list<string> ids_list) → NormalizerSet {
+    mut set<string> active ← empty
+
+    for from ids_list let id {
+        active.add(id)
+    }
+
+    return NormalizerSet { active ← active }
+}
+
+# --- Structured printer errors ---
+
+@ public
+union PrinterError {
+    @ shared
+    string message
+
+    HirErrorNode {
+        unsigned hir_id
+    },
+    UnsupportedLegacyNode {
+        string detail
+        unsigned start
+        unsigned end
+    },
+    UnknownNodeKind {
+        string family
+        string detail
+        unsigned node_id
+    },
+    MissingLocaleSpelling {
+        string namespace
+        string canonical_id
+        string pack_id
+    },
+    MissingType {
+        u32 type_index
+    },
+    MissingSymbol {
+        unsigned symbol_index
+    },
+    ModuleLookupError {
+        string detail
+    },
+    TypeLookupError {
+        string detail
+    },
+    DeferredTypeError {
+        string issue
+        string detail
+    }
+}
+
+@ public
+fn printer_error_issue(PrinterError err) → string {
+    match err {
+        case HirErrorNode let ?, ? then return "hir_error_node"
+        case UnsupportedLegacyNode let ?, ?, ?, ? then return "unsupported_legacy_node"
+        case UnknownNodeKind let ?, family, ?, ? then return "unknown_node_kind:§"(family)
+        case MissingLocaleSpelling let ?, ?, ?, ? then return "missing_locale_spelling"
+        case MissingType let ?, ? then return "missing_type"
+        case MissingSymbol let ?, ? then return "missing_symbol"
+        case ModuleLookupError let ?, ? then return "module_lookup_error"
+        case TypeLookupError let ?, ? then return "type_lookup_error"
+        case DeferredTypeError let ?, issue, ? then return issue
+    }
+}
+
+# --- Caller-installed imported spellings ---
+
+@ public
+class ImportedSpellings {
+    mut map<u32, string> types
+    mut map<u32, string> defs
+    mut map<u32, string> patterns
+}
+
+@ public
+fn imported_spellings_empty() → ImportedSpellings {
+    return ImportedSpellings { types ← empty, defs ← empty, patterns ← empty }
+}
+
+@ public
+fn imported_spellings_clone(ImportedSpellings src) → ImportedSpellings {
+    mut map<u32, string> types_copy ← empty
+    mut map<u32, string> defs_copy ← empty
+    mut map<u32, string> patterns_copy ← empty
+
+    for ref src.types let k {
+        let string ∪ none v ← src.types.get(k)
+
+        if v ⊭ none {
+            types_copy[k] ← v
+        }
+    }
+
+    for ref src.defs let k {
+        let string ∪ none v ← src.defs.get(k)
+
+        if v ⊭ none {
+            defs_copy[k] ← v
+        }
+    }
+
+    for ref src.patterns let k {
+        let string ∪ none v ← src.patterns.get(k)
+
+        if v ⊭ none {
+            patterns_copy[k] ← v
+        }
+    }
+
+    return ImportedSpellings { types ← types_copy, defs ← defs_copy, patterns ← patterns_copy }
+}
+
+# --- Compact witness bitflags (mirroring Rust state.rs) ---
+
+@ public
+const b32 EXPR_FLAG_NONE = 0 ∷ b32
+@ public
+const b32 EXPR_FLAG_GUARD_SI = 1 ∷ b32
+@ public
+const b32 EXPR_FLAG_ELIGE_EXPR = 2 ∷ b32
+@ public
+const b32 EXPR_FLAG_GLYPH = 4 ∷ b32
+@ public
+const b32 EXPR_FLAG_COALESCE_EACH = 8 ∷ b32
+@ public
+const b32 EXPR_FLAG_RADICAL_QUARTA = 16 ∷ b32
+@ public
+const b32 EXPR_FLAG_NUMERIC_TWIN = 32 ∷ b32
+@ public
+const b32 EXPR_FLAG_EMPTY_DENSE = 64 ∷ b32
+@ public
+const b32 EXPR_FLAG_INFERRED_CONSTRUCTOR = 128 ∷ b32
+@ public
+const b32 EXPR_FLAG_FIELD_CONVERSION_ASSIGN = 256 ∷ b32
+@ public
+const b32 EXPR_FLAG_FIELD_EQUALS = 512 ∷ b32
+@ public
+const b32 EXPR_FLAG_CLOSURE_THEN = 1024 ∷ b32
+@ public
+const b32 EXPR_FLAG_MATCH_DEFAULT = 2048 ∷ b32
+@ public
+const b32 EXPR_FLAG_PARENTHESIZED_CALL = 4096 ∷ b32
+@ public
+const b32 EXPR_FLAG_DEPRECATED_DEBUG_OUTPUT = 8192 ∷ b32
+
+@ public
+const b32 DEF_FLAG_NONE = 0 ∷ b32
+@ public
+const b32 DEF_FLAG_AWAIT_ASSIGNMENT = 1 ∷ b32
+@ public
+const b32 DEF_FLAG_COMPILE_TIME_LOCAL = 2 ∷ b32
+@ public
+const b32 DEF_FLAG_KERNEL_HEAD = 4 ∷ b32
+@ public
+const b32 DEF_FLAG_YIELD_AWAIT = 8 ∷ b32
+@ public
+const b32 DEF_FLAG_ASSOCIATED_SIZE = 16 ∷ b32
+
+@ public
+const b32 MOD_DEF_FLAG_NONE = 0 ∷ b32
+@ public
+const b32 MOD_DEF_FLAG_SELF_DEF = 1 ∷ b32
+@ public
+const b32 MOD_DEF_FLAG_VARIANT_DEF = 2 ∷ b32
+@ public
+const b32 MOD_DEF_FLAG_IMPORTED_VARIANT_UNION_PATH = 4 ∷ b32
+@ public
+const b32 MOD_DEF_FLAG_BARE_IMPORTED_VARIANT_SAFE = 8 ∷ b32
+
+fn bit_insert(b32 current, b32 flag) → b32 {
+    return current ∨ flag
+}
+
+fn bit_contains(b32 current, b32 flag) → bool {
+    return (current ∧ flag) ≡ flag
+}
+
+fn expr_mark_flag(pres.HirExprMarkKind kind) → b32 {
+    match kind {
+        case GuardIf then return EXPR_FLAG_GUARD_SI
+        case SwitchExpression then return EXPR_FLAG_ELIGE_EXPR
+        case Glyph then return EXPR_FLAG_GLYPH
+        case CoalesceEach then return EXPR_FLAG_COALESCE_EACH
+        case FourthRoot then return EXPR_FLAG_RADICAL_QUARTA
+        case NumericTwin then return EXPR_FLAG_NUMERIC_TWIN
+        case EmptyDense then return EXPR_FLAG_EMPTY_DENSE
+        case InferredConstructor then return EXPR_FLAG_INFERRED_CONSTRUCTOR
+        case FieldConversionAssign then return EXPR_FLAG_FIELD_CONVERSION_ASSIGN
+        case FieldEquals then return EXPR_FLAG_FIELD_EQUALS
+        case ClosureThen then return EXPR_FLAG_CLOSURE_THEN
+        case MatchDefault then return EXPR_FLAG_MATCH_DEFAULT
+        case ParenthesizedCall then return EXPR_FLAG_PARENTHESIZED_CALL
+        case DeprecatedDebugOutput then return EXPR_FLAG_DEPRECATED_DEBUG_OUTPUT
+    }
+}
+
+fn def_mark_flag(pres.HirDefMarkKind kind) → b32 {
+    match kind {
+        case AwaitAssignment then return DEF_FLAG_AWAIT_ASSIGNMENT
+        case CompileTimeLocal then return DEF_FLAG_COMPILE_TIME_LOCAL
+        case KernelHead then return DEF_FLAG_KERNEL_HEAD
+        case YieldAwait then return DEF_FLAG_YIELD_AWAIT
+        case AssociatedSize then return DEF_FLAG_ASSOCIATED_SIZE
+    }
+}
+
+fn payload_owner_raw(pres.HirExprPayload payload) → u32 {
+    match payload {
+        case TupleLabel let expr_id, ? then return expr_id.raw
+        case Embed let expr_id, ? then return expr_id.raw
+        case TemplateHoles let expr_id, ?, ?, ? then return expr_id.raw
+        case IntLiteralText let expr_id, ? then return expr_id.raw
+        case RouteText let expr_id, ? then return expr_id.raw
+    }
+}
+
+fn type_slot_index_key(pres.HirTypeSlot slot) → string {
+    match slot {
+        case Declared then return "declared"
+        case AliasBody then return "alias"
+        case Parameter let ordinal then return "param:§"(ordinal)
+        case pres.HirTypeSlot.Return then return "return"
+        case ErrorSlot then return "error"
+        case pres.HirTypeSlot.Field let ordinal then return "field:§"(ordinal)
+        case AnnotationField let annotation, field then return "ann:§:§"(annotation, field)
+        case ClosureParameter let ordinal then return "cparam:§"(ordinal)
+        case TupleTypeArgument let ordinal then return "tup:§"(ordinal)
+        case AscriptionTarget then return "ascribe"
+        case ConversionTarget then return "convert"
+        case TypedZero then return "zero"
+        case TypeCheckTarget then return "check"
+        case PatternType then return "pattern"
+        case DiscardBinding then return "discard"
+    }
+}
+
+@ public
+fn type_site_key(pres.HirTypeSite site) → string {
+    mut string owner_key ← ""
+
+    match site.owner {
+        case Hir let id {
+            owner_key ← "h:§:§"(id.unit.value, id.raw)
+        }
+        case Def let id {
+            owner_key ← "d:§:§"(id.unit.value, id.raw)
+        }
+    }
+
+    return "§|§"(owner_key, type_slot_index_key(site.slot))
+}
+
+# --- Per-call presentation index ---
+
+@ public
+class PresentationIndex {
+    mut map<u32, b32> expr_flags
+    mut map<u32, pres.HirExprPayload> expr_payloads
+    mut map<u32, b32> def_flags
+    mut map<u32, pres.HirEnumPresentation> ordo_enums
+    mut map<u32, string> authored_variant_spellings
+    mut map<string, pres.HirTypeForm> authored_type_forms
+    mut map<string, ids.HirId> converted_binders
+    mut map<u32, pres.HirAxisSugar> axis_sugar
+    mut map<u32, ids.DefId> scan_binder_conversions
+    mut map<u32, pres.HirRangeCoordinate> range_coordinates
+    mut map<string, pres.HirLabeledCoordinate> labeled_coordinates
+    mut map<u32, pres.HirDiscardBinding> discards
+    mut map<u32, pres.HirDestructureBinding> destructures
+    mut map<u32, pres.HirFunctionModifierKind> function_modifiers
+    mut map<u32, list<list<ids.HirId>>> reduction_preludes
+
+    fn has_expr_flag(ids.HirId id, b32 flag) → bool {
+        let b32 ∪ none found ← self.expr_flags.get(id.raw)
+
+        if found ⊨ none then return false
+
+        return bit_contains(found, flag)
+    }
+
+    fn has_def_flag(ids.DefId id, b32 flag) → bool {
+        let b32 ∪ none found ← self.def_flags.get(id.raw)
+
+        if found ⊨ none then return false
+
+        return bit_contains(found, flag)
+    }
+
+    fn expr_payload(ids.HirId id) → pres.HirExprPayload ∪ none {
+        return self.expr_payloads.get(id.raw)
+    }
+
+    fn int_literal_text(ids.HirId id) → symbol.SymbolId ∪ none {
+        let pres.HirExprPayload ∪ none payload ← self.expr_payloads.get(id.raw)
+
+        if payload ⊨ none then return null
+
+        match payload {
+            case IntLiteralText let ?, text then return text
+            default then return null
+        }
+    }
+
+    fn tuple_label(ids.HirId id) → symbol.SymbolId ∪ none {
+        let pres.HirExprPayload ∪ none payload ← self.expr_payloads.get(id.raw)
+
+        if payload ⊨ none then return null
+
+        match payload {
+            case TupleLabel let ?, label then return label
+            default then return null
+        }
+    }
+
+    fn embed_path(ids.HirId id) → symbol.SymbolId ∪ none {
+        let pres.HirExprPayload ∪ none payload ← self.expr_payloads.get(id.raw)
+
+        if payload ⊨ none then return null
+
+        match payload {
+            case Embed let ?, path then return path
+            default then return null
+        }
+    }
+
+    fn route_text(ids.HirId id) → symbol.SymbolId ∪ none {
+        let pres.HirExprPayload ∪ none payload ← self.expr_payloads.get(id.raw)
+
+        if payload ⊨ none then return null
+
+        match payload {
+            case RouteText let ?, text then return text
+            default then return null
+        }
+    }
+
+    fn authored_variant_spelling(ids.DefId id) → string ∪ none {
+        return self.authored_variant_spellings.get(id.raw)
+    }
+
+    fn ordo_enum(ids.DefId id) → pres.HirEnumPresentation ∪ none {
+        return self.ordo_enums.get(id.raw)
+    }
+
+    fn authored_type_form(pres.HirTypeSite site) → pres.HirTypeForm ∪ none {
+        return self.authored_type_forms.get(type_site_key(site))
+    }
+}
+
+@ public
+fn presentation_index_empty() → PresentationIndex {
+    return PresentationIndex { expr_flags ← empty, expr_payloads ← empty, def_flags ← empty, ordo_enums ← empty, authored_variant_spellings ← empty, authored_type_forms ← empty, converted_binders ← empty, axis_sugar ← empty, scan_binder_conversions ← empty, range_coordinates ← empty, labeled_coordinates ← empty, discards ← empty, destructures ← empty, function_modifiers ← empty, reduction_preludes ← empty }
+}
+
+fn index_expr_witnesses(mut PresentationIndex idx, pres.HirExprPresentation exprs) → void {
+    for from exprs.marks let mark {
+        let b32 prev ← idx.expr_flags.get(mark.id.raw) ⁇ EXPR_FLAG_NONE
+        idx.expr_flags[mark.id.raw] ← bit_insert(prev, expr_mark_flag(mark.kind))
+    }
+
+    for from exprs.payloads let payload {
+        idx.expr_payloads[payload_owner_raw(payload)] ← payload
+    }
+}
+
+fn index_loop_witnesses(mut PresentationIndex idx, pres.HirLoopPresentation loops, list<pres.HirReductionPrelude> preludes) → void {
+    for from loops.converted_binders let rec {
+        let string key ← "§:§"(rec.expr.raw, rec.binder.raw)
+        idx.converted_binders[key] ← rec.local_stmt
+    }
+
+    for from loops.axis_sugar let sugar {
+        idx.axis_sugar[sugar.id.raw] ← sugar
+    }
+
+    for from loops.scan_binder_conversions let rec {
+        idx.scan_binder_conversions[rec.expr.raw] ← rec.local
+    }
+
+    for from loops.range_coordinates let rec {
+        idx.range_coordinates[rec.expr.raw] ← rec
+    }
+
+    for from loops.labeled_coordinates let rec {
+        let string key ← "§:§"(rec.expr.raw, rec.slot)
+        idx.labeled_coordinates[key] ← rec
+    }
+
+    for from preludes let prelude {
+        let list<list<ids.HirId>> ∪ none existing ← idx.reduction_preludes.get(prelude.reduction.raw)
+
+        if existing ⊨ none {
+            idx.reduction_preludes[prelude.reduction.raw] ← [prelude.locals]
+        }
+        else {
+            mut list<list<ids.HirId>> updated ← copy existing
+            updated.append(prelude.locals)
+            idx.reduction_preludes[prelude.reduction.raw] ← updated
+        }
+    }
+}
+
+fn index_binding_witnesses(mut PresentationIndex idx, pres.HirBindingPresentation bindings) → void {
+    for from bindings.discards let binding {
+        idx.discards[binding.expr_id.raw] ← binding
+    }
+
+    for from bindings.destructures let binding {
+        if binding.stmt_ids.length() ≻ 0 {
+            idx.destructures[binding.stmt_ids[0].raw] ← binding
+        }
+    }
+
+    for from bindings.function_modifiers let binding {
+        idx.function_modifiers[binding.local.raw] ← binding.kind
+    }
+}
+
+fn index_decl_witnesses(mut PresentationIndex idx, pres.HirDeclPresentation decls, symbol.Interner interner) → void {
+    for from decls.marks let mark {
+        let b32 prev ← idx.def_flags.get(mark.def_id.raw) ⁇ DEF_FLAG_NONE
+        idx.def_flags[mark.def_id.raw] ← bit_insert(prev, def_mark_flag(mark.kind))
+    }
+
+    for from decls.ordo_enums let ordo {
+        idx.ordo_enums[ordo.def_id.raw] ← ordo
+    }
+
+    for from decls.variant_paths let vpath {
+        mut list<string> segments ← empty
+
+        for from vpath.path let seg {
+            segments.append(interner.resolve(seg) ⁇ "")
+        }
+
+        idx.authored_variant_spellings[vpath.def_id.raw] ← segments.join(".")
+    }
+}
+
+@ public
+fn presentation_index_from(pres.HirPresentation p, symbol.Interner interner) → PresentationIndex {
+    mut PresentationIndex idx ← presentation_index_empty()
+    index_expr_witnesses(mut idx, p.exprs)
+    index_loop_witnesses(mut idx, p.loops, p.reduction_preludes)
+    index_binding_witnesses(mut idx, p.bindings)
+    index_decl_witnesses(mut idx, p.decls, interner)
+
+    for from p.authored_types let authored {
+        let signed slot ↤ authored.root_form ⊥ -1
+
+        if slot ≽ 0 and slot ≺ p.type_forms.length() {
+            idx.authored_type_forms[type_site_key(authored.site)] ← p.type_forms[slot]
+        }
+    }
+
+    return idx
+}
+
+# --- Per-call module definition index ---
+
+@ public
+class ModuleDefIndex {
+    mut map<u32, b32> flags
+    mut map<u32, ids.TypeId> aliases
+
+    fn mark(ids.DefId def_id, b32 flag) → void {
+        let b32 prev ← self.flags.get(def_id.raw) ⁇ MOD_DEF_FLAG_NONE
+        self.flags[def_id.raw] ← bit_insert(prev, flag)
+    }
+
+    fn has_flag(ids.DefId def_id, b32 flag) → bool {
+        let b32 ∪ none found ← self.flags.get(def_id.raw)
+
+        if found ⊨ none then return false
+
+        return bit_contains(found, flag)
+    }
+
+    fn is_self(ids.DefId def_id) → bool {
+        return self.has_flag(def_id, MOD_DEF_FLAG_SELF_DEF)
+    }
+
+    fn is_variant(ids.DefId def_id) → bool {
+        return self.has_flag(def_id, MOD_DEF_FLAG_VARIANT_DEF)
+    }
+
+    fn needs_imported_variant_union_path(ids.DefId def_id) → bool {
+        return self.has_flag(def_id, MOD_DEF_FLAG_IMPORTED_VARIANT_UNION_PATH)
+    }
+
+    fn is_bare_imported_variant_safe(ids.DefId def_id) → bool {
+        return self.has_flag(def_id, MOD_DEF_FLAG_BARE_IMPORTED_VARIANT_SAFE)
+    }
+}
+
+@ public
+fn module_def_index_empty() → ModuleDefIndex {
+    return ModuleDefIndex { flags ← empty, aliases ← empty }
+}
+
+@ public
+fn module_def_index_from(hir.HirModule m, ImportedSpellings imported) → ModuleDefIndex {
+    mut ModuleDefIndex idx ← module_def_index_empty()
+
+    for from m.items let item {
+        match item.kind {
+            case hir.HirItemKind.Struct let ?, ?, ? then idx.mark(item.def_id, MOD_DEF_FLAG_SELF_DEF)
+            case hir.HirItemKind.Enum let ?, variants {
+                idx.mark(item.def_id, MOD_DEF_FLAG_SELF_DEF)
+
+                for from variants let v {
+                    idx.mark(v.def_id, MOD_DEF_FLAG_VARIANT_DEF)
+                }
+            }
+            case TypeAlias let ?, target_ann {
+                let signed slot ↤ target_ann.index ⊥ -1
+
+                if slot ≽ 0 and slot ≺ m.type_anns.length() {
+                    idx.aliases[item.def_id.raw] ← m.type_anns[slot].ty
+                }
+            }
+            default then pass
+        }
+    }
+
+    for ref imported.patterns let def_raw {
+        idx.mark(ids.def_id_new(m.unit, def_raw), MOD_DEF_FLAG_VARIANT_DEF)
+    }
+
+    return idx
+}
+
+# --- Render-time scoped state (first-error-wins latch) ---
+
+@ public
+class RenderState {
+    mut map<u32, symbol.SymbolId> parameter_names
+    mut PrinterError ∪ none deferred_error
+    mut set<u32> lane_protected_exprs
+
+    fn clear_error() → void {
+        self.deferred_error ← null
+    }
+
+    fn set_parameter_names(map<u32, symbol.SymbolId> names) → void {
+        self.parameter_names ← names
+    }
+
+    fn insert_parameter_name(u32 ordinal, symbol.SymbolId name) → void {
+        self.parameter_names[ordinal] ← name
+    }
+
+    fn clear_parameter_names() → void {
+        self.parameter_names ← empty
+    }
+
+    fn parameter_name(u32 ordinal) → symbol.SymbolId ∪ none {
+        return self.parameter_names.get(ordinal)
+    }
+
+    fn record_error(PrinterError err) → void {
+        if self.deferred_error ⊨ none {
+            self.deferred_error ← err
+        }
+    }
+
+    fn take_error() → PrinterError ∪ none {
+        let PrinterError ∪ none current ← self.deferred_error
+        self.deferred_error ← null
+        return current
+    }
+
+    fn peek_error() → PrinterError ∪ none {
+        return self.deferred_error
+    }
+
+    fn has_error() → bool {
+        return self.deferred_error ⊭ none
+    }
+
+    fn set_lane_protected_exprs(set<u32> exprs) → void {
+        self.lane_protected_exprs ← exprs
+    }
+
+    fn is_lane_protected(u32 hir_raw) → bool {
+        return hir_raw ∈ self.lane_protected_exprs
+    }
+}
+
+@ public
+fn render_state_new() → RenderState {
+    return RenderState { parameter_names ← empty, deferred_error ← null, lane_protected_exprs ← empty }
+}
+
+# --- Sealed locale surface backed by radix-locale:lookup ---
+
+fn primitive_pack_key(table.Primitive prim) → string ∪ none {
+    let string canon ← table.primitive_canonical_name(prim)
+
+    if canon ≡ "numerus" then return "signatus"
+
+    if canon ∈ ["lista<b8>", "match"] then return null
+
+    return canon
+}
+
+@ public
+class LocaleSurface {
+    let pk.LocalePack pack
+
+    fn pack_id() → string {
+        return self.pack.id
+    }
+
+    fn keyword(string canonical_id) → string ⇥ PrinterError {
+        do {
+            return locale_lookup.keyword_spelling_for_id(self.pack, canonical_id)
+        }
+        catch err {
+            throw variant MissingLocaleSpelling { message ← "missing keyword spelling for '§' in pack '§'"(canonical_id, self.pack.id), namespace ← "keyword", canonical_id ← canonical_id, pack_id ← self.pack.id }
+        }
+    }
+
+    fn type_name(string canonical_id) → string ⇥ PrinterError {
+        do {
+            return locale_lookup.type_spelling_for_id(self.pack, canonical_id)
+        }
+        catch err {
+            throw variant MissingLocaleSpelling { message ← "missing type spelling for '§' in pack '§'"(canonical_id, self.pack.id), namespace ← "type", canonical_id ← canonical_id, pack_id ← self.pack.id }
+        }
+    }
+
+    fn primitive_type_name(table.Primitive prim) → string ⇥ PrinterError {
+        match prim {
+            case Bytes {
+                let string list_word ← self.type_name("lista")
+                return "§<b8>"(list_word)
+            }
+            case Match then return "match"
+            default then pass
+        }
+
+        let string ∪ none key ← primitive_pack_key(prim)
+
+        if key ⊨ none then throw variant MissingLocaleSpelling { message ← "missing type spelling for primitive in pack '§'"(self.pack.id), namespace ← "type", canonical_id ← table.primitive_canonical_name(prim), pack_id ← self.pack.id }
+
+        return self.type_name(key)
+    }
+}
+
+@ public
+fn locale_surface_from_pack(pk.LocalePack pack) → LocaleSurface {
+    return LocaleSurface { pack ← pack }
+}
+
+# --- Shared printer context passed to literal helpers and F2-F6 hooks ---
+
+@ public
+class PrinterContext {
+    let hir.HirModule module_ref
+    let LocaleSurface surface
+    let FormatStyle format_style
+    let unsigned ∪ none format_width
+    let ImportedSpellings imported
+    let NormalizerSet normalizers
+    let PresentationIndex presentation
+    let ModuleDefIndex module_defs
+    mut RenderState render_state
+
+    fn resolve_symbol(symbol.SymbolId sym) → string ⇥ PrinterError {
+        let string ∪ none resolved ← self.module_ref.interner.resolve(sym)
+
+        if resolved ⊨ none then throw variant MissingSymbol { message ← "missing symbol index § in unit §"(sym.index, sym.unit), symbol_index ← sym.index }
+
+        return resolved
+    }
+
+    fn lookup_type(ids.TypeId ty) → table.TypeForm ⇥ PrinterError {
+        do {
+            return table.table_get(self.module_ref.types, ty)
+        }
+        catch err {
+            throw variant TypeLookupError { message ← "type lookup failed for index §"(ty.index), detail ← "index §"(ty.index) }
+        }
+    }
+
+    fn lookup_type_ann(hir.HirTypeAnnId id) → hir.HirTypeAnnotation ⇥ PrinterError {
+        do {
+            return hir.module_type_ann(self.module_ref, id)
+        }
+        catch err {
+            throw variant ModuleLookupError { message ← "type annotation lookup failed for index §"(id.index), detail ← "index §"(id.index) }
+        }
+    }
+
+    fn lookup_expr(hir.HirExprId id) → hir.HirExpression ⇥ PrinterError {
+        do {
+            return hir.module_expr(self.module_ref, id)
+        }
+        catch err {
+            throw variant ModuleLookupError { message ← "expression lookup failed for index §"(id.index), detail ← "index §"(id.index) }
+        }
+    }
+
+    fn lookup_stmt(hir.HirStmtId id) → hir.HirStatement ⇥ PrinterError {
+        do {
+            return hir.module_stmt(self.module_ref, id)
+        }
+        catch err {
+            throw variant ModuleLookupError { message ← "statement lookup failed for index §"(id.index), detail ← "index §"(id.index) }
+        }
+    }
+
+    fn lookup_block(hir.HirBlockId id) → hir.HirBlock ⇥ PrinterError {
+        do {
+            return hir.module_block(self.module_ref, id)
+        }
+        catch err {
+            throw variant ModuleLookupError { message ← "block lookup failed for index §"(id.index), detail ← "index §"(id.index) }
+        }
+    }
+
+    fn lookup_item(hir.HirItemId id) → hir.HirItem ⇥ PrinterError {
+        do {
+            return hir.module_item(self.module_ref, id)
+        }
+        catch err {
+            throw variant ModuleLookupError { message ← "item lookup failed for index §"(id.index), detail ← "index §"(id.index) }
+        }
+    }
+
+    fn record_error(PrinterError err) → string {
+        self.render_state.record_error(err)
+        return "<error>"
+    }
+
+    fn has_expr_flag(ids.HirId id, b32 flag) → bool {
+        return self.presentation.has_expr_flag(id, flag)
+    }
+
+    fn has_def_flag(ids.DefId id, b32 flag) → bool {
+        return self.presentation.has_def_flag(id, flag)
+    }
+
+    fn is_lane_protected(ids.HirId id) → bool {
+        return self.render_state.is_lane_protected(id.raw)
+    }
+}
+
+@ public
+fn printer_context_new(hir.HirModule m, LocaleSurface surface, FormatStyle style, unsigned ∪ none width, ImportedSpellings imported, NormalizerSet normalizers, PresentationIndex presentation, ModuleDefIndex module_defs, RenderState render_state) → PrinterContext {
+    return PrinterContext { module_ref ← m, surface ← surface, format_style ← style, format_width ← width, imported ← imported, normalizers ← normalizers, presentation ← presentation, module_defs ← module_defs, render_state ← render_state }
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-types:table"
+import from "radix-lexer:symbol"
+import from "radix-hir:presentation" let pres
+import from "radix-locale:pack" let pk
+
+fn load_locale_pack(string locale_id) → pk.LocalePack {
+    do {
+        return pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id)))
+    }
+    catch err {
+        panic "failed to load locale pack '§': §"(locale_id, err)
+    }
+}
+
+describe "state witness bitflags" {
+    test "every expr flag bit is distinct and independent" {
+        let list<b32> flags ← [EXPR_FLAG_GUARD_SI, EXPR_FLAG_ELIGE_EXPR, EXPR_FLAG_GLYPH, EXPR_FLAG_COALESCE_EACH, EXPR_FLAG_RADICAL_QUARTA, EXPR_FLAG_NUMERIC_TWIN, EXPR_FLAG_EMPTY_DENSE, EXPR_FLAG_INFERRED_CONSTRUCTOR, EXPR_FLAG_FIELD_CONVERSION_ASSIGN, EXPR_FLAG_FIELD_EQUALS, EXPR_FLAG_CLOSURE_THEN, EXPR_FLAG_MATCH_DEFAULT, EXPR_FLAG_PARENTHESIZED_CALL, EXPR_FLAG_DEPRECATED_DEBUG_OUTPUT]
+
+        for from flags at [i] let f {
+            assert f.ones() ≡ 1
+
+            for from flags at [j] let g {
+                if i ≢ j {
+                    assert (f ∧ g) ≡ EXPR_FLAG_NONE
+                }
+            }
+        }
+    }
+
+    test "every def and module-def flag bit is distinct" {
+        let list<b32> def_flags ← [DEF_FLAG_AWAIT_ASSIGNMENT, DEF_FLAG_COMPILE_TIME_LOCAL, DEF_FLAG_KERNEL_HEAD, DEF_FLAG_YIELD_AWAIT, DEF_FLAG_ASSOCIATED_SIZE]
+        let list<b32> mod_flags ← [MOD_DEF_FLAG_SELF_DEF, MOD_DEF_FLAG_VARIANT_DEF, MOD_DEF_FLAG_IMPORTED_VARIANT_UNION_PATH, MOD_DEF_FLAG_BARE_IMPORTED_VARIANT_SAFE]
+
+        for from def_flags at [i] let f {
+            assert f.ones() ≡ 1
+
+            for from def_flags at [j] let g {
+                if i ≢ j {
+                    assert (f ∧ g) ≡ DEF_FLAG_NONE
+                }
+            }
+        }
+
+        for from mod_flags at [i] let f {
+            assert f.ones() ≡ 1
+
+            for from mod_flags at [j] let g {
+                if i ≢ j {
+                    assert (f ∧ g) ≡ MOD_DEF_FLAG_NONE
+                }
+            }
+        }
+    }
+}
+
+describe "PresentationIndex and RenderState" {
+    test "indexes expression marks, payloads, def marks, and variant paths from sidecar" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        let symbol.Interner interner ← symbol.interner_new(1)
+        let symbol.SymbolId seg_a ← interner.intern("Kind")
+        let symbol.SymbolId seg_b ← interner.intern("Value")
+        let symbol.SymbolId hex_sym ← interner.intern("0x2a")
+        mut pres.HirPresentation p ← pres.presentation_empty_explicit_entry(u)
+        let ids.HirId h1 ← ids.hir_id_new(u, 11)
+        let ids.DefId d1 ← ids.def_id_new(u, 4096)
+        pres.presentation_mark_expr(mut p, h1, pres.HirExprMarkKind.GuardIf) ⊥ pass
+        pres.presentation_mark_expr(mut p, h1, pres.HirExprMarkKind.Glyph) ⊥ pass
+        pres.presentation_push_expr_payload(mut p, variant IntLiteralText { expr_id ← h1, text ← hex_sym }) ⊥ pass
+        pres.presentation_mark_def(mut p, d1, pres.HirDefMarkKind.KernelHead) ⊥ pass
+        p.decls.variant_paths.append(pres.HirVariantPath { def_id ← d1, path ← [seg_a, seg_b] })
+
+        let PresentationIndex idx ← presentation_index_from(p, interner)
+        assert idx.has_expr_flag(h1, EXPR_FLAG_GUARD_SI)
+        assert idx.has_expr_flag(h1, EXPR_FLAG_GLYPH)
+        assert ¬ idx.has_expr_flag(h1, EXPR_FLAG_ELIGE_EXPR)
+        assert idx.has_def_flag(d1, DEF_FLAG_KERNEL_HEAD)
+        assert ¬ idx.has_def_flag(d1, DEF_FLAG_COMPILE_TIME_LOCAL)
+        assert (idx.authored_variant_spelling(d1) ⁇ "") ≡ "Kind.Value"
+        let symbol.SymbolId ∪ none lit_sym ← idx.int_literal_text(h1)
+        assert lit_sym ⊭ none
+        assert (interner.resolve(lit_sym) ⁇ "") ≡ "0x2a"
+    }
+
+    test "first-error-wins latch survives parameter scope entry and exit" {
+        let symbol.Interner interner ← symbol.interner_new(2)
+        let symbol.SymbolId p0 ← interner.intern("x")
+        let RenderState state ← render_state_new()
+        state.insert_parameter_name(0, p0)
+        assert state.parameter_name(0) ⊭ none
+        assert ¬ state.has_error()
+
+        state.record_error(variant DeferredTypeError { message ← "first", issue ← "first_issue", detail ← "d1" })
+        state.record_error(variant DeferredTypeError { message ← "second", issue ← "second_issue", detail ← "d2" })
+        state.clear_parameter_names()
+        assert state.parameter_name(0) ⊨ none
+        assert state.has_error()
+
+        let PrinterError ∪ none taken ← state.take_error()
+        assert taken ⊭ none
+        assert printer_error_issue(taken) ≡ "first_issue"
+        assert ¬ state.has_error()
+    }
+}
+
+describe "LocaleSurface" {
+    test "resolves en and la spellings and rejects missing keys explicitly" {
+        let LocaleSurface en_surface ← locale_surface_from_pack(load_locale_pack("en"))
+        let LocaleSurface la_surface ← locale_surface_from_pack(load_locale_pack("la"))
+
+        do {
+            assert en_surface.keyword("functio") ≡ "fn"
+            assert en_surface.keyword("redde") ≡ "return"
+            assert en_surface.keyword("incipit") ≡ "main"
+            assert en_surface.keyword("verum") ≡ "true"
+            assert en_surface.keyword("falsum") ≡ "false"
+            assert en_surface.keyword("nulla") ≡ "null"
+            assert en_surface.primitive_type_name(table.Signed) ≡ "signed"
+            assert en_surface.primitive_type_name(table.Bytes) ≡ "list<b8>"
+
+            assert la_surface.keyword("functio") ≡ "functio"
+            assert la_surface.keyword("redde") ≡ "redde"
+            assert la_surface.keyword("incipit") ≡ "incipit"
+            assert la_surface.keyword("verum") ≡ "verum"
+            assert la_surface.keyword("falsum") ≡ "falsum"
+            assert la_surface.keyword("nulla") ≡ "nulla"
+            assert la_surface.primitive_type_name(table.Signed) ≡ "signatus"
+            assert la_surface.primitive_type_name(table.Bytes) ≡ "lista<b8>"
+        }
+        catch err {
+            panic "unexpected locale lookup error: §"(err)
+        }
+
+        mut bool caught_missing ← false
+
+        do {
+            let string ? ← en_surface.keyword("nonexistent_canonical_id")
+        }
+        catch err {
+            assert printer_error_issue(err) ≡ "missing_locale_spelling"
+            caught_missing ← true
+        }
+
+        assert caught_missing
+    }
+}

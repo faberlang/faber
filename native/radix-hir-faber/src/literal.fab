@@ -1,0 +1,388 @@
++++ toml
+locale = "en"
+
++++ faber
+# Literal payload spelling for HIR-to-Faber emission (F1 / #5038).
+# Mirrors `crates/radix-hir-faber/src/literal.rs` core literal formatting.
+# Reuses `radix-lexer:literal` text escape/guillemet helpers and `radix-locale:lookup` spellings.
+import from "radix-hir:module" let hir
+import from "radix-lexer:symbol"
+import from "radix-lexer:literal" let lex_lit
+import from "./writer" let w
+import from "./state" let st
+
+const string NEWLINE_GLYPH_STR = "↵"
+const u8 BYTE_BACKSLASH = 92
+const u8 BYTE_DQUOTE = 34
+const u8 BYTE_LF = 10
+const u8 BYTE_CR = 13
+const u8 BYTE_UNDERSCORE = 95
+const u8 BYTE_ZERO = 48
+const u8 BYTE_NINE = 57
+const u8 BYTE_UPPER_A = 65
+const u8 BYTE_UPPER_F = 70
+const u8 BYTE_LOWER_A = 97
+const u8 BYTE_LOWER_F = 102
+const u8 BYTE_LOWER_B = 98
+const u8 BYTE_UPPER_B = 66
+const u8 BYTE_LOWER_O = 111
+const u8 BYTE_UPPER_O = 79
+const u8 BYTE_LOWER_X = 120
+const u8 BYTE_UPPER_X = 88
+const u64 U64_MAX_VAL = 18446744073709551615
+
+fn digit_value_u8(u8 b, u64 radix) → u64 ∪ none {
+    mut u64 d ← 99
+
+    if b ≽ BYTE_ZERO and b ≼ BYTE_NINE {
+        d ↤ b - BYTE_ZERO ⊥ 99
+    }
+    elif b ≽ BYTE_LOWER_A and b ≼ BYTE_LOWER_F {
+        d ↤ b - BYTE_LOWER_A + 10 ⊥ 99
+    }
+    elif b ≽ BYTE_UPPER_A and b ≼ BYTE_UPPER_F {
+        d ↤ b - BYTE_UPPER_A + 10 ⊥ 99
+    }
+
+    if d ≺ radix then return d
+
+    return null
+}
+
+class RadixPrefix {
+    let u64 radix
+    let signed start
+}
+
+fn parse_radix_prefix(list<b8> raw) → RadixPrefix {
+    if raw.length() ≺ 2 or raw[0] ↦ u8 ≢ BYTE_ZERO {
+        return RadixPrefix { radix ← 10, start ← 0 }
+    }
+
+    let u8 tag ↤ raw[1]
+
+    if tag ∈ [BYTE_LOWER_X, BYTE_UPPER_X] then return RadixPrefix { radix ← 16, start ← 2 }
+
+    if tag ∈ [BYTE_LOWER_B, BYTE_UPPER_B] then return RadixPrefix { radix ← 2, start ← 2 }
+
+    if tag ∈ [BYTE_LOWER_O, BYTE_UPPER_O] then return RadixPrefix { radix ← 8, start ← 2 }
+
+    return RadixPrefix { radix ← 10, start ← 0 }
+}
+
+# Parses an authored u64 spelling (`0x…`, `0b…`, `0o…`, or `_`-separated decimal)
+# to verify a presentation witness still matches the HIR literal value.
+@ public
+fn parse_authored_u64(string text) → u64 ∪ none {
+    let list<b8> raw ↤ text
+    let RadixPrefix prefix ← parse_radix_prefix(raw)
+    let signed total ← raw.length()
+
+    if prefix.start ≽ total then return null
+
+    mut u64 acc ← 0
+    mut bool saw_digit ← false
+
+    for range prefix.start ‥ total let i {
+        let u8 b ↤ raw[i]
+
+        if b ≡ BYTE_UNDERSCORE then continue
+
+        let u64 ∪ none d ← digit_value_u8(b, prefix.radix)
+
+        if d ⊨ none then return null
+
+        let u64 limit ← (U64_MAX_VAL - d) / prefix.radix
+
+        if acc ≻ limit then return null
+
+        acc ← acc * prefix.radix + d
+        saw_digit ← true
+    }
+
+    if ¬ saw_digit then return null
+
+    return acc
+}
+
+# Backslash-aware scan checking whether a raw short-string payload needs guillemets.
+@ public
+fn text_needs_guillemets(string text) → bool {
+    let list<b8> raw ↤ text
+    let signed total ← raw.length()
+    mut signed i ← 0
+
+    for ∞ while i ≺ total {
+        let u8 b ↤ raw[i]
+
+        if b ≡ BYTE_BACKSLASH {
+            i ← i + 2
+            continue
+        }
+
+        if b ∈ [BYTE_DQUOTE, BYTE_LF, BYTE_CR] then return true
+
+        i ↑
+    }
+
+    return false
+}
+
+# Locale-independent float spelling retaining `.0` for whole finite numbers.
+@ public
+fn format_float_literal(f64 value) → string {
+    if value.nan() then return "NaN"
+
+    if value.infinite() {
+        if value ≺ 0.0 then return "-∞"
+
+        return "∞"
+    }
+
+    let string rendered ← "§"(value)
+
+    if rendered.contains(".") or rendered.contains("e") or rendered.contains("E") {
+        return rendered
+    }
+
+    return "§.0"(rendered)
+}
+
+@ public
+fn write_quoted_text(string text, mut w.CodeWriter out) → void {
+    out.write(«"»)
+    out.write(text)
+    out.write(«"»)
+}
+
+fn write_guillemet_or_escaped(string decoded, string encoded, mut w.CodeWriter out) → void {
+    if lex_lit.guillemet_raw_safe(decoded) {
+        out.write("«")
+        out.write_raw(decoded.replace("\n", NEWLINE_GLYPH_STR))
+        out.write("»")
+        return
+    }
+
+    out.write(«"»)
+    out.write_raw(encoded)
+    out.write(«"»)
+}
+
+fn try_promote_escaped_quote(string decoded, mut w.CodeWriter out) → bool {
+    if ¬ decoded.contains(«"») or decoded.contains("\n") or decoded.contains("\r") or decoded.contains("\t") {
+        return false
+    }
+
+    if ¬ lex_lit.guillemet_raw_safe(decoded) then return false
+
+    out.write("«")
+    out.write_raw(decoded)
+    out.write("»")
+    return true
+}
+
+@ public
+fn write_text_literal(string raw, st.FormatStyle style, mut w.CodeWriter out) → void {
+    if text_needs_guillemets(raw) {
+        let string decoded ← lex_lit.decode_textus_literal(raw)
+        let string encoded ← lex_lit.encode_textus_literal(decoded)
+        write_guillemet_or_escaped(decoded, encoded, mut out)
+        return
+    }
+
+    if ¬ st.format_style_is_preserve(style) and raw.contains(«\"») {
+        let string decoded ← lex_lit.decode_textus_literal(raw)
+
+        if try_promote_escaped_quote(decoded, mut out) then return
+    }
+
+    write_quoted_text(raw, mut out)
+}
+
+@ public
+fn write_decoded_text_literal(string decoded, st.FormatStyle style, mut w.CodeWriter out) → void {
+    let string encoded ← lex_lit.encode_textus_literal(decoded)
+
+    if text_needs_guillemets(encoded) {
+        write_guillemet_or_escaped(decoded, encoded, mut out)
+        return
+    }
+
+    if ¬ st.format_style_is_preserve(style) and encoded.contains(«\"») {
+        if try_promote_escaped_quote(decoded, mut out) then return
+    }
+
+    out.write(«"»)
+    out.write_raw(encoded)
+    out.write(«"»)
+}
+
+fn write_int_text(u64 value, symbol.SymbolId text_sym, st.PrinterContext ctx, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    let string spelling ← ctx.resolve_symbol(text_sym)
+    let u64 ∪ none parsed ← parse_authored_u64(spelling)
+
+    if parsed ⊭ none and parsed ≡ value {
+        out.write(spelling)
+        return
+    }
+
+    out.write("§"(value))
+}
+
+fn write_float_text(f64 value, symbol.SymbolId text_sym, st.PrinterContext ctx, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    if value.nan() {
+        out.write("NaN")
+        return
+    }
+
+    out.write(ctx.resolve_symbol(text_sym))
+}
+
+@ public
+fn write_literal(hir.HirLiteral lit, st.PrinterContext ctx, mut w.CodeWriter out) → void ⇥ st.PrinterError {
+    match lit {
+        case hir.HirLiteral.Int let value then out.write("§"(value))
+        case hir.HirLiteral.IntText let value, text then write_int_text(value, text, ctx, mut out)
+        case hir.HirLiteral.BigInt let digits then out.write(digits)
+        case hir.HirLiteral.Infinity then out.write("∞")
+        case hir.HirLiteral.NaN then out.write("NaN")
+        case hir.HirLiteral.Float let value then out.write(format_float_literal(value))
+        case hir.HirLiteral.FloatText let value, text then write_float_text(value, text, ctx, mut out)
+        case hir.HirLiteral.StringLit let sym then write_text_literal(ctx.resolve_symbol(sym), ctx.format_style, mut out)
+        case hir.HirLiteral.AsciiLit let sym {
+            out.write("'")
+            out.write(ctx.resolve_symbol(sym))
+            out.write("'")
+        }
+        case hir.HirLiteral.BytesLit let sym {
+            out.write("|")
+            out.write(ctx.resolve_symbol(sym))
+            out.write("|")
+        }
+        case hir.HirLiteral.BoolLit let value {
+            let string key ← when value then "verum" else "falsum"
+            out.write(ctx.surface.keyword(key))
+        }
+        case hir.HirLiteral.NullLit then out.write(ctx.surface.keyword("nulla"))
+    }
+}
+
++++ faber test
+import from "faber:fs"
+import from "radix-types:ids"
+import from "radix-lexer:symbol"
+import from "radix-hir:module" let hir
+import from "radix-locale:pack" let pk
+import from "./writer" let w
+import from "./state" let st
+
+fn make_ctx(hir.HirModule m, string locale_id, st.FormatStyle style) → st.PrinterContext {
+    do {
+        let pk.LocalePack pack ← pk.parse_reader_pack(fs.read_file<string>("locale/§/pack.toml"(locale_id)))
+        let st.LocaleSurface surface ← st.locale_surface_from_pack(pack)
+        let st.ImportedSpellings imp ← st.imported_spellings_empty()
+        let st.PresentationIndex pidx ← st.presentation_index_empty()
+        let st.ModuleDefIndex midx ← st.module_def_index_empty()
+        let st.RenderState rstate ← st.render_state_new()
+        return st.printer_context_new(m, surface, style, null, imp, st.normalizer_set_empty(), pidx, midx, rstate)
+    }
+    catch err {
+        panic "failed to construct test PrinterContext: §"(err)
+    }
+}
+
+fn render_lit(hir.HirLiteral lit, st.PrinterContext ctx) → string {
+    mut w.CodeWriter out ← w.new_writer()
+
+    do {
+        write_literal(lit, ctx, mut out)
+    }
+    catch err {
+        panic "unexpected literal render error: §"(err)
+    }
+
+    return out.finish()
+}
+
+describe "literal formatting helpers" {
+    test "parse_authored_u64 validates radix prefixes, underscores, and overflow" {
+        assert (parse_authored_u64("42") ⁇ 0) ≡ 42
+        assert (parse_authored_u64("1_000_000") ⁇ 0) ≡ 1000000
+        assert (parse_authored_u64("0x2a") ⁇ 0) ≡ 42
+        assert (parse_authored_u64("0XFF") ⁇ 0) ≡ 255
+        assert (parse_authored_u64("0b1010_0101") ⁇ 0) ≡ 165
+        assert (parse_authored_u64("0o755") ⁇ 0) ≡ 493
+        assert parse_authored_u64("") ⊨ none
+        assert parse_authored_u64("0x") ⊨ none
+        assert parse_authored_u64("0b102") ⊨ none
+        assert parse_authored_u64("18446744073709551616") ⊨ none
+    }
+
+    test "format_float_literal keeps decimal point and special values" {
+        assert format_float_literal(3.0) ≡ "3.0"
+        assert format_float_literal(0.0) ≡ "0.0"
+        assert format_float_literal(3.25) ≡ "3.25"
+        assert format_float_literal(-1.5) ≡ "-1.5"
+        assert format_float_literal(∞) ≡ "∞"
+        assert format_float_literal(-∞) ≡ "-∞"
+        assert format_float_literal(NaN) ≡ "NaN"
+    }
+
+    test "text_needs_guillemets respects backslash escapes" {
+        assert ¬ text_needs_guillemets("plain")
+        assert ¬ text_needs_guillemets("she said \\\"hi\\\"")
+        assert text_needs_guillemets("she said \"hi\"")
+        assert text_needs_guillemets("line1\nline2")
+        assert text_needs_guillemets("line1\rline2")
+    }
+}
+
+describe "HirLiteral emission across en and la" {
+    test "emits numeric, string, ascii, bytes, bool, and null literals" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId hex_ok ← hir.module_intern(m, "0x2a")
+        let symbol.SymbolId hex_stale ← hir.module_intern(m, "0x99")
+        let symbol.SymbolId dec_sym ← hir.module_intern(m, "1e-5")
+        let symbol.SymbolId str_plain ← hir.module_intern(m, "hello")
+        let symbol.SymbolId str_raw_q ← hir.module_intern(m, "say \"hi\"")
+        let symbol.SymbolId ascii_sym ← hir.module_intern(m, "abc")
+        let symbol.SymbolId bytes_sym ← hir.module_intern(m, "de ad be ef")
+
+        let st.PrinterContext en_ctx ← make_ctx(m, "en", st.FormatStyle.Canonical)
+        let st.PrinterContext la_ctx ← make_ctx(m, "la", st.FormatStyle.Canonical)
+
+        assert render_lit(variant hir.HirLiteral.Int { value ← 3 }, en_ctx) ≡ "3"
+        assert render_lit(variant hir.HirLiteral.IntText { value ← 42, text ← hex_ok }, en_ctx) ≡ "0x2a"
+        assert render_lit(variant hir.HirLiteral.IntText { value ← 42, text ← hex_stale }, en_ctx) ≡ "42"
+        assert render_lit(variant hir.HirLiteral.BigInt { digits ← "123456789012345678901234567890" }, en_ctx) ≡ "123456789012345678901234567890"
+        assert render_lit(variant hir.HirLiteral.Infinity, en_ctx) ≡ "∞"
+        assert render_lit(variant hir.HirLiteral.NaN, en_ctx) ≡ "NaN"
+        assert render_lit(variant hir.HirLiteral.Float { value ← 5.0 }, en_ctx) ≡ "5.0"
+        assert render_lit(variant hir.HirLiteral.FloatText { value ← 0.00001, text ← dec_sym }, en_ctx) ≡ "1e-5"
+        assert render_lit(variant hir.HirLiteral.FloatText { value ← NaN, text ← dec_sym }, en_ctx) ≡ "NaN"
+        assert render_lit(variant hir.HirLiteral.StringLit { value ← str_plain }, en_ctx) ≡ «"hello"»
+        assert render_lit(variant hir.HirLiteral.StringLit { value ← str_raw_q }, en_ctx) ≡ ««say "hi"»»
+        assert render_lit(variant hir.HirLiteral.AsciiLit { value ← ascii_sym }, en_ctx) ≡ "'abc'"
+        assert render_lit(variant hir.HirLiteral.BytesLit { raw ← bytes_sym }, en_ctx) ≡ "|de ad be ef|"
+
+        assert render_lit(variant hir.HirLiteral.BoolLit { value ← true }, en_ctx) ≡ "true"
+        assert render_lit(variant hir.HirLiteral.BoolLit { value ← false }, en_ctx) ≡ "false"
+        assert render_lit(variant hir.HirLiteral.NullLit, en_ctx) ≡ "null"
+
+        assert render_lit(variant hir.HirLiteral.BoolLit { value ← true }, la_ctx) ≡ "verum"
+        assert render_lit(variant hir.HirLiteral.BoolLit { value ← false }, la_ctx) ≡ "falsum"
+        assert render_lit(variant hir.HirLiteral.NullLit, la_ctx) ≡ "nulla"
+    }
+
+    test "promotes escaped quotes to guillemets in Canonical but preserves them in Preserve" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        let symbol.SymbolId escaped_q ← hir.module_intern(m, «say \"hi\"»)
+        let st.PrinterContext preserve_ctx ← make_ctx(m, "en", st.FormatStyle.Preserve)
+        let st.PrinterContext canonical_ctx ← make_ctx(m, "en", st.FormatStyle.Canonical)
+
+        assert render_lit(variant hir.HirLiteral.StringLit { value ← escaped_q }, preserve_ctx) ≡ «"say \"hi\""»
+        assert render_lit(variant hir.HirLiteral.StringLit { value ← escaped_q }, canonical_ctx) ≡ ««say "hi"»»
+    }
+}
