@@ -524,9 +524,9 @@ fn lex_entry_numbers_comments(string code) → CatalogEntry ∪ none {
 
 fn lex_entry_glyphs_and_extra(string code) → CatalogEntry ∪ none {
     switch code {
-        case "E0396" then return CatalogEntry { code ← "E0396", name ← "DotGlyphRetired", severity ← Error, phase ← Lex }
+        case "E0396" then return CatalogEntry { code ← "E0396", name ← "DotGlyphRetired", severity ← Error, phase ← Parse }
         case "E0400" then return CatalogEntry { code ← "E0400", name ← "ExtremaGlyphRetired", severity ← Error, phase ← Lex }
-        case "E0404" then return CatalogEntry { code ← "E0404", name ← "NeqGlyphRetired", severity ← Error, phase ← Lex }
+        case "E0404" then return CatalogEntry { code ← "E0404", name ← "NeqGlyphRetired", severity ← Error, phase ← Parse }
         case "E0406" then return CatalogEntry { code ← "E0406", name ← "OrderingGlyphRetired", severity ← Error, phase ← Lex }
         case "E0410" then return CatalogEntry { code ← "E0410", name ← "TransposeGlyphRetired", severity ← Error, phase ← Lex }
         case "E1851" then return CatalogEntry { code ← "E1851", name ← "AsciiOperatorRetired", severity ← Error, phase ← Lex }
@@ -540,12 +540,12 @@ fn lex_entry_glyphs_and_extra(string code) → CatalogEntry ∪ none {
 
 fn parse_and_locale_entry(string code) → CatalogEntry ∪ none {
     switch code {
-        case "E0086" then return CatalogEntry { code ← "E0086", name ← "LibraryLocalePackLoadFailed", severity ← Error, phase ← Tool }
-        case "E0087" then return CatalogEntry { code ← "E0087", name ← "InvalidId", severity ← Error, phase ← Tool }
-        case "E0088" then return CatalogEntry { code ← "E0088", name ← "LoadFailed", severity ← Error, phase ← Tool }
-        case "E0089" then return CatalogEntry { code ← "E0089", name ← "NoRoot", severity ← Error, phase ← Tool }
-        case "E0090" then return CatalogEntry { code ← "E0090", name ← "NotAString", severity ← Error, phase ← Tool }
-        case "E0091" then return CatalogEntry { code ← "E0091", name ← "OutsideRoot", severity ← Error, phase ← Tool }
+        case "E0086" then return CatalogEntry { code ← "E0086", name ← "LibraryLocalePackLoadFailed", severity ← Error, phase ← Lex }
+        case "E0087" then return CatalogEntry { code ← "E0087", name ← "InvalidId", severity ← Error, phase ← Lex }
+        case "E0088" then return CatalogEntry { code ← "E0088", name ← "LoadFailed", severity ← Error, phase ← Lex }
+        case "E0089" then return CatalogEntry { code ← "E0089", name ← "NoRoot", severity ← Error, phase ← Lex }
+        case "E0090" then return CatalogEntry { code ← "E0090", name ← "NotAString", severity ← Error, phase ← Lex }
+        case "E0091" then return CatalogEntry { code ← "E0091", name ← "OutsideRoot", severity ← Error, phase ← Lex }
         case "E0092" then return CatalogEntry { code ← "E0092", name ← "Unresolved", severity ← Error, phase ← Tool }
         case "E0093" then return CatalogEntry { code ← "E0093", name ← "LexError", severity ← Error, phase ← Parse }
         case "E0357" then return CatalogEntry { code ← "E0357", name ← "StatementInvalid", severity ← Error, phase ← Parse }
@@ -1036,13 +1036,26 @@ describe "Flat code validation and lex/parse catalog" {
     test "looks up lex/parse flat catalog identities" {
         assert is_known_lex_code("E0062")
         assert is_known_lex_code("E0085")
-        assert is_known_lex_code("E0396")
+        assert ¬ is_known_lex_code("E0396")
+        assert ¬ is_known_lex_code("E0404")
         assert is_known_lex_code("E1851")
         assert is_known_lex_code("E1887")
         assert is_known_lex_code("E1915")
         assert is_known_lex_code("E2062")
         assert is_known_lex_code("E2063")
         assert ¬ is_known_lex_code("E0411")
+        let CatalogEntry ∪ none dot_glyph ← lookup_lex_parse_entry("E0396")
+        assert dot_glyph ≢ null
+        assert phase_eq(dot_glyph.phase, Parse)
+        let CatalogEntry ∪ none neq_glyph ← lookup_lex_parse_entry("E0404")
+        assert neq_glyph ≢ null
+        assert phase_eq(neq_glyph.phase, Parse)
+        let CatalogEntry ∪ none pack_load ← lookup_lex_parse_entry("E0086")
+        assert pack_load ≢ null
+        assert phase_eq(pack_load.phase, Lex)
+        let CatalogEntry ∪ none outside_root ← lookup_lex_parse_entry("E0091")
+        assert outside_root ≢ null
+        assert phase_eq(outside_root.phase, Lex)
         let CatalogEntry ∪ none wrong_kw ← lookup_lex_parse_entry("E0411")
         assert wrong_kw ≢ null
         assert wrong_kw.name ≡ "WrongLocaleKeyword"
