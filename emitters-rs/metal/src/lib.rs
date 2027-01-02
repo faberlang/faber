@@ -48,6 +48,9 @@ mod bool_scalar_test;
 mod space_opt_bounds_metal_test;
 
 #[cfg(test)]
+mod space_opt_compact_metal_test;
+
+#[cfg(test)]
 mod space_opt_dense_metal_test;
 
 #[cfg(test)]
