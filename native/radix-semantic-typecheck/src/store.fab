@@ -658,4 +658,36 @@ describe "Single destination-policy decisions and diagnostics" {
         assert d_krf.action ⊨ RejectKernelRangedFloat
         assert (d_krf.diagnostic_code ⁇ "") ≡ "E0684"
     }
+
+    test "BF16 store requires implicit store (not direct widening) for f16->bf16 and bf16->f32" {
+        let ids.UnitId u ← ids.unit_id_new(1)
+        mut hir.HirModule m ← hir.module_new(u)
+        mut scalar.ScalarContext ctx ← scalar.context_new(1, "bf16_store.fab", false, mut m.types)
+        let span_mod.Span sp ← span_mod.span_default()
+        let ids.TypeId f16_ty ← scalar.intern_sized_float(mut m.types, variant F16)
+        let ids.TypeId bf16_ty ← scalar.intern_sized_float(mut m.types, variant BF16)
+        let ids.TypeId f32_ty ← scalar.intern_sized_float(mut m.types, variant F32)
+        let ids.TypeId f64_ty ← scalar.intern_sized_float(mut m.types, variant F64)
+
+        let ids.DefId d16 ← hir.module_alloc_user_def(mut m)
+        let ids.DefId dbf ← hir.module_alloc_user_def(mut m)
+        hir.module_set_def_type(mut m, d16, f16_ty) ⊥ pass
+        hir.module_set_def_type(mut m, dbf, bf16_ty) ⊥ pass
+        let hir.HirExprId p16 ← hir.module_add_expr(mut m, variant Path { def_id ← d16 }, f16_ty, sp) ⊥ (hir.HirExprId { unit ← u, index ← 0 })
+        let hir.HirExprId pbf ← hir.module_add_expr(mut m, variant Path { def_id ← dbf }, bf16_ty, sp) ⊥ p16
+
+        let StoreDecision d_f16_bf16 ← decide_store(mut m, mut ctx, p16, f16_ty, bf16_ty, store_site_new(StoreDecl))
+        assert d_f16_bf16.action ⊨ WrapImplicitStore
+        assert d_f16_bf16.needs_runtime_check
+
+        let StoreDecision d_bf16_f32 ← decide_store(mut m, mut ctx, pbf, bf16_ty, f32_ty, store_site_new(StoreDecl))
+        assert d_bf16_f32.action ⊨ WrapImplicitStore
+        assert d_bf16_f32.needs_runtime_check
+
+        let StoreDecision d_f16_f32 ← decide_store(mut m, mut ctx, p16, f16_ty, f32_ty, store_site_new(StoreDecl))
+        assert d_f16_f32.action ⊨ AcceptDirect
+
+        let StoreDecision d_f32_f64 ← decide_store(mut m, mut ctx, p16, f32_ty, f64_ty, store_site_new(StoreDecl))
+        assert d_f32_f64.action ⊨ AcceptDirect
+    }
 }
